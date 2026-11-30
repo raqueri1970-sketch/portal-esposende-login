@@ -894,7 +894,7 @@ async function openPortal(){
   // Protocolo de Curso: painel por loja (completos por cargo, cobrança por regional/loja, liberar CPF).
   html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('protocolo-graficos.js?v=20261019-5',location.href).href+'"></scr'+'ipt>');
   // Obras & Reformas: telas de pagamento (Presidente, Contas a pagar, Financeiro, Relatórios) dentro do módulo, com a sessão do Portal.
-  html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('obras-pagamentos-patch.js?v=20261130-1',location.href).href+'"></scr'+'ipt>');
+  html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('obras-pagamentos-patch.js?v=20261130-duplicidades',location.href).href+'"></scr'+'ipt>');
   // RL Transportes: "Painel Completo" abre no Portal lendo o Supabase (antes apontava para o PC D90 pelo Tailscale).
   html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('rl-painel-patch.js?v=20261013-2',location.href).href+'"></scr'+'ipt>');
   // Estado de tela dos módulos: não restaura filtros pela posição (NF-e mostrava só 4 notas após carga nova de outro usuário) e recalcula os cartões do NF-e.
