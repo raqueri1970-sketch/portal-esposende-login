@@ -6,7 +6,7 @@
 (function(){
   if(window.__obrasPagamentos)return;window.__obrasPagamentos=true;
   var BASE=(function(){try{return new URL('obras/',document.currentScript.src).href}catch(e){return 'https://raqueri1970-sketch.github.io/portal-esposende-login/obras/'}})();
-  var V='20261019-2';
+  var V='20261130-comparar';
   var ABAS=[
     {id:'cap',icone:'📊',rotulo:'Visão geral',titulo:'Despesas e pagamentos · visão geral',url:'obras-contas-pagar/'},
     {id:'pag',icone:'💳',rotulo:'Pagamentos (Presidente)',titulo:'Pagamentos · Presidente',url:'obras-presidente/'},
@@ -47,6 +47,30 @@
   var _pdf=null;
   function pdfjs(){if(!_pdf)_pdf=new Promise(function(ok,erro){if(window.pdfjsLib)return ok(window.pdfjsLib);var sc=document.createElement('script');sc.src=PDFJS+'build/pdf.min.js';
     sc.onload=function(){window.pdfjsLib.GlobalWorkerOptions.workerSrc=PDFJS+'build/pdf.worker.min.js';ok(window.pdfjsLib)};sc.onerror=function(){_pdf=null;erro(new Error('pdf.js nao carregou'))};document.head.appendChild(sc)});return _pdf}
+  async function abrirPdf(buf){
+    var lib=await pdfjs();
+    return lib.getDocument({data:new Uint8Array(buf),cMapUrl:PDFJS+'cmaps/',cMapPacked:true,
+      standardFontDataUrl:PDFJS+'standard_fonts/',disableFontFace:true,isEvalSupported:false}).promise;
+  }
+  function apararMargens(canvas){
+    var w=canvas.width,h=canvas.height,pixels=canvas.getContext('2d').getImageData(0,0,w,h).data;
+    var x0=w,y0=h,x1=0,y1=0;
+    for(var y=0;y<h;y+=2)for(var x=0;x<w;x+=2){
+      var i=(y*w+x)*4;
+      if(Math.min(pixels[i],pixels[i+1],pixels[i+2])<235){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)}
+    }
+    if(x1<=x0||y1<=y0)return canvas;
+    x0=Math.max(0,x0-12);y0=Math.max(0,y0-12);x1=Math.min(w,x1+14);y1=Math.min(h,y1+14);
+    var corte=document.createElement('canvas');corte.width=x1-x0;corte.height=y1-y0;
+    corte.getContext('2d').drawImage(canvas,x0,y0,corte.width,corte.height,0,0,corte.width,corte.height);return corte;
+  }
+  async function imagemDaPagina(d,pdf,n,larg,aparar){
+    var pg=await pdf.getPage(n),v0=pg.getViewport({scale:1}),vp=pg.getViewport({scale:larg/v0.width*2});
+    var canvas=document.createElement('canvas');canvas.width=vp.width;canvas.height=vp.height;
+    var ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+    await pg.render({canvasContext:ctx,viewport:vp}).promise;
+    var im=d.createElement('img');im.src=(aparar?apararMargens(canvas):canvas).toDataURL('image/png');im.alt='Página '+n;return im;
+  }
   function ehPdfStorage(src){return /\/storage\/v1\/object\//.test(src||'')&&/\.pdf(\?|$)/i.test(String(src).split('?')[0]+'?')}
   async function trocarIframePdf(ifr){
     if(ifr.__pdfTrocado)return;ifr.__pdfTrocado=true;
@@ -58,15 +82,12 @@
       // 17/10/2026: o PDF é aberto dentro do quadro do módulo, mas o pdf.js roda na página de fora — as fontes que ele registra
       // não valem no quadro e o texto saía □□□. Agora: letras desenhadas como traço (disableFontFace), página desenhada num
       // canvas da página de fora e entregue ao quadro como imagem.
-      var buf=await r.arrayBuffer(),lib=await pdfjs(),doc=await lib.getDocument({data:new Uint8Array(buf),cMapUrl:PDFJS+'cmaps/',cMapPacked:true,
-        standardFontDataUrl:PDFJS+'standard_fonts/',disableFontFace:true}).promise;
+      var buf=await r.arrayBuffer(),doc=await abrirPdf(buf.slice(0));
       box.textContent='';var larg=Math.max(320,Math.min(900,(box.clientWidth||800)-16));
-      for(var n=1;n<=Math.min(doc.numPages,30);n++){var pg=await doc.getPage(n),v0=pg.getViewport({scale:1}),vp=pg.getViewport({scale:larg/v0.width*Math.max(2,window.devicePixelRatio||1)});
-        var c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;
-        var cx=c.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,c.width,c.height);
-        await pg.render({canvasContext:cx,viewport:vp}).promise;
-        var im=d.createElement('img');im.src=c.toDataURL('image/png');im.alt='Página '+n;
+      for(var n=1;n<=Math.min(doc.numPages,30);n++){
+        var im=await imagemDaPagina(d,doc,n,larg);
         im.setAttribute('style','display:block;width:100%;margin:0 auto 8px;background:#fff;border-radius:6px');box.appendChild(im)}
+      await doc.destroy();
       var url=URL.createObjectURL(new Blob([buf],{type:'application/pdf'})),a=d.createElement('a');
       a.href=url;a.download=(src.split('?')[0].split('/').pop()||'comprovante.pdf');a.textContent='Baixar o PDF';
       a.setAttribute('style','display:inline-block;margin:6px auto;padding:9px 16px;border-radius:10px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600');box.appendChild(a);
@@ -76,6 +97,76 @@
     if(d.__vigiaPdf||!d.body)return;d.__vigiaPdf=true;
     var ver=function(){[].forEach.call(d.querySelectorAll('iframe[src]'),function(f){if(ehPdfStorage(f.getAttribute('src')))trocarIframePdf(f)})};
     new MutationObserver(ver).observe(d.body,{childList:true,subtree:true});ver();
+  }
+  function paginaDoRecibo(r){
+    var m=String(r.descricao||'').match(/\bPDF\s+p\.?\s*(\d+)\b/i);
+    var n=Number((r.ia_json&&r.ia_json.pagina)||(m&&m[1]));
+    return Number.isInteger(n)&&n>0?n:null;
+  }
+  async function abrirComparacaoObras(d,sb,id,relacionado){
+    var dialog=d.createElement('dialog');dialog.className='obras-par';dialog.setAttribute('aria-label','Comparação de comprovantes');
+    var titulo=d.createElement('header'),nome=d.createElement('h2'),fechar=d.createElement('button'),corpo=d.createElement('div');
+    nome.textContent='Comparação de comprovantes';fechar.className='btn';fechar.type='button';fechar.textContent='Fechar';
+    fechar.onclick=function(){dialog.close()};titulo.append(nome,fechar);
+    corpo.className='obras-par-grade';corpo.textContent='Carregando comprovantes…';dialog.append(titulo,corpo);
+    var urls=[],arquivos=new Map(),pdfs=new Map(),encerrado=false;
+    dialog.addEventListener('close',function(){
+      encerrado=true;urls.forEach(function(url){URL.revokeObjectURL(url)});
+      pdfs.forEach(function(p){p.then(function(pdf){return pdf.destroy()}).catch(function(){})});dialog.remove();
+    },{once:true});
+    d.body.appendChild(dialog);dialog.showModal();
+    var cols='id,fornecedor,valor,descricao,data_despesa,hora_documento,status,dup_decisao,arquivo_path,arquivo_hash,ia_json,duplicado_de';
+    async function consultar(chave,campo){
+      var res=await sb.from('obras_comprovantes').select(cols).eq(campo||'id',chave).maybeSingle();
+      if(res.error)throw res.error;return res.data;
+    }
+    async function mostrar(r,rotulo){
+      var sec=d.createElement('section'),h=d.createElement('h3'),info=d.createElement('p'),visor=d.createElement('div');
+      h.textContent=rotulo;sec.append(h,info,visor);corpo.appendChild(sec);
+      if(!r){info.textContent='Comprovante relacionado indisponível.';return}
+      var n=paginaDoRecibo(r),dia=(r.data_despesa||'').slice(0,10).split('-').reverse().join('/');
+      info.textContent=[brlTxt(Number(r.valor||0)),r.fornecedor,dia,n?'Página '+n:null].filter(Boolean).join(' · ');
+      if(!r.arquivo_path){visor.textContent='Sem arquivo anexado.';return}
+      visor.textContent='Abrindo comprovante…';
+      try{
+        var path=r.arquivo_path;
+        if(!arquivos.has(path))arquivos.set(path,sb.storage.from('obras-comprovantes').download(path).then(function(res){
+          if(res.error||!res.data)throw new Error('Arquivo indisponível');return res.data;
+        }));
+        var blob=await arquivos.get(path),imagem;
+        if(encerrado)return;
+        if(/\.pdf$/i.test(path)||blob.type==='application/pdf'){
+          var link=d.createElement('a'),urlPdf=URL.createObjectURL(blob);urls.push(urlPdf);
+          link.href=urlPdf;link.download=path.split('/').pop();link.textContent='Baixar PDF';link.className='obras-par-baixar';
+          sec.appendChild(link);
+          if(!pdfs.has(path))pdfs.set(path,blob.arrayBuffer().then(abrirPdf));
+          var pdf=await pdfs.get(path);
+          if(!n&&pdf.numPages>1){visor.textContent='Página do comprovante sem referência no PDF.';return}
+          imagem=await imagemDaPagina(d,pdf,n||1,Math.min(780,(visor.clientWidth||500)*1.3),true);
+        }else{
+          var url=URL.createObjectURL(blob);urls.push(url);
+          imagem=d.createElement('img');imagem.src=url;imagem.alt=rotulo;
+          imagem.onerror=function(){visor.textContent='Não foi possível mostrar a imagem.'};
+        }
+        if(!encerrado)visor.replaceChildren(imagem);
+      }catch(e){if(!encerrado)visor.textContent='Não foi possível abrir este comprovante.'}
+    }
+    try{
+      var atual=await consultar(id),outro=atual&&(atual.duplicado_de||relacionado);
+      var original=outro?await consultar(outro):null;
+      if(atual&&!original){
+        var ref=String(atual.descricao||'').match(/^Duplicado de ([A-Za-z0-9]+#\d+|[0-9a-f-]{36})\s/i);
+        if(ref)original=await consultar(ref[1],ref[1].includes('#')?'wa_msg_id':'id');
+      }
+      if(encerrado)return;
+      if(!atual){corpo.textContent='Comprovante indisponível.';return}
+      corpo.textContent='';
+      var rotulo=atual.dup_decisao==='reprovada'||atual.dup_decisao==='glosada'?'Duplicidade confirmada':atual.dup_decisao==='aprovada'?'Segundo comprovante':'Em conferência';
+      if(original&&/^Foto reenviada|^PDF reenviado/.test(atual.descricao||'')&&atual.arquivo_hash&&atual.arquivo_hash===original.arquivo_hash){
+        atual=Object.assign({},atual,{arquivo_path:original.arquivo_path||atual.arquivo_path,ia_json:original.ia_json||atual.ia_json});
+      }
+      await Promise.all([mostrar(original,original&&original.status==='lancado'?'Comprovante lançado':'Comprovante relacionado'),mostrar(atual,rotulo)]);
+    }catch(e){if(!encerrado)corpo.textContent='Não foi possível consultar os comprovantes.'}
   }
   /* Totais em todo relatório (14/10/2026, pedido do Ricardo): os relatórios abertos em janela nova para imprimir/PDF
      (ex.: "Relatório de Despesas" do módulo Obras) ganham uma linha TOTAL com a quantidade e a soma de cada coluna de valor. */
@@ -182,7 +273,7 @@
       function carregarExtra(){
         if(X.carregando||Date.now()-X.em<60000||typeof sb==='undefined')return;X.carregando=true;
         Promise.all([sb.from('obras_saldo_prestador').select('prestador,em_aberto,adiantamento_disponivel,saldo_devedor,total_pago'),
-          sb.from('obras_auditoria_achados').select('id,comprovante_id,regra,nivel,mensagem,c:obras_comprovantes!obras_auditoria_achados_comprovante_id_fkey(situacao_pagamento,revisado,dup_decisao)').eq('resolvido',false).not('comprovante_id','is',null).limit(5000),
+          sb.from('obras_auditoria_achados').select('id,comprovante_id,relacionado_id,regra,nivel,mensagem,c:obras_comprovantes!obras_auditoria_achados_comprovante_id_fkey(situacao_pagamento,revisado,dup_decisao)').eq('resolvido',false).not('comprovante_id','is',null).limit(5000),
           sb.from('obras_pagamento_itens').select('comprovante_id,p:obras_pagamentos!inner(status)').in('p.status',['aprovado','pago','auditado']).limit(10000)])
         .then(function(r){
           var ap={};((r[2]&&r[2].data)||[]).forEach(function(i){if(i.comprovante_id)ap[i.comprovante_id]=1});
@@ -222,7 +313,9 @@
         var linha=function(x){return '<div class="aud-r '+(x.R.g>=3?'alta':x.R.g==2?'media':'baixa')+'" data-aud="'+x.k+'"><span class="ic">'+x.R.i+'</span><div class="tx"><b>'+x.R.t+' <em>'+x.n+'</em><button class="ib" data-ex title="O que fazer">?</button></b><small class="ex">'+x.R.e+'</small></div><span class="vv">'+brl(x.v)+'</span></div>'};
         var grupo=function(t,l){return l.length?'<div class="aud2-t">'+t+' <small>'+l.length+' tipo(s)</small></div>'+l.map(linha).join(''):''};
         var itens=function(x){return '<div class="aud2-lista" id="srv_'+x.k+'"'+(ABERTO[x.k]?'':' hidden')+'>'+x.l.slice(0,80).map(function(a){var r=ids[a.comprovante_id];
-          return '<div class="aud2-it"><span class="dt">'+dbr(r.data_despesa)+'</span><span><b>'+esc(r.fornecedor||'—')+'</b> · '+esc(r.remetente||'')+'<span class="m">'+esc(String(a.mensagem||'').slice(0,220))+'</span></span><span class="vl">'+brl(r.valor)+'</span><span class="bts">'+(r.arquivo_path?'<button data-foto="'+r.id+'">ver foto</button>':'')+'<button class="revok" data-revok="'+a.id+'" title="Conferi: some desta tela">✔ Revisado</button></span></div>'}).join('')+
+          var par=r.duplicado_de||(['duplicidade_autenticacao','duplicidade_valor_data_fornecedor','arquivo_repetido'].includes(a.regra)&&a.relacionado_id);
+          var ver=par?'<button data-par="'+esc(r.id)+'" data-relacionado="'+esc(par)+'">Comparar comprovantes</button>':r.arquivo_path?'<button data-foto="'+r.id+'">ver foto</button>':'';
+          return '<div class="aud2-it"><span class="dt">'+dbr(r.data_despesa)+'</span><span><b>'+esc(r.fornecedor||'—')+'</b> · '+esc(r.remetente||'')+'<span class="m">'+esc(String(a.mensagem||'').slice(0,220))+'</span></span><span class="vl">'+brl(r.valor)+'</span><span class="bts">'+ver+'<button class="revok" data-revok="'+a.id+'" title="Conferi: some desta tela">✔ Revisado</button></span></div>'}).join('')+
           (x.l.length>1?'<div class="aud2-it"><span></span><span></span><span></span><span class="bts"><button class="revok" data-revtodos="'+x.k+'">✔ Revisar todos ('+x.l.length+')</button></span></div>':'')+
           (x.l.length>80?'<div class="aud2-it"><span></span><span class="m">mostrando 80 de '+x.l.length+'</span></div>':'')+'</div>'};
         return '<div class="aud"><div class="aud-h"><div><h2>🛡 Auditoria de obra</h2><p>Comece pelos vermelhos. Toque numa linha para ver os comprovantes.</p></div></div>'+
@@ -271,6 +364,7 @@
         au.querySelectorAll('[data-ex]').forEach(function(el){el.onclick=function(ev){ev.stopPropagation();el.closest('.aud-r').classList.toggle('ver')}});
         au.querySelectorAll('[data-srv]').forEach(function(el){el.onclick=function(){var k=el.dataset.srv;ABERTO[k]=!ABERTO[k];var l=$('srv_'+k);if(l)l.hidden=!ABERTO[k]}});
         au.querySelectorAll('[data-foto]').forEach(function(el){el.onclick=function(ev){ev.stopPropagation();var r=C.find(function(x){return x.id===el.dataset.foto});if(r)verArquivo(r)}});
+        au.querySelectorAll('[data-par]').forEach(function(el){el.onclick=function(ev){ev.stopPropagation();window.__obrasCompararComprovantes(sb,el.dataset.par,el.dataset.relacionado)}});
         // Revisado (25/10/2026, pedido do Ricardo): resolve o ponto do Agente Auditor e ele some desta tela (fica no banco,
         // com quem revisou e quando; o Auditor automático não reabre ponto resolvido).
         var revisar=async function(ids,btn){
@@ -442,6 +536,7 @@
     if(d.__revObras||!d.body)return;
     try{var w=d.defaultView;if(typeof w.abrir!=='function'||typeof w.mesmaDespesa!=='function'||typeof w.renderLista!=='function')return}catch(e){return}
     d.__revObras=true;
+    w.__obrasCompararComprovantes=function(sb,id,relacionado){return abrirComparacaoObras(d,sb,id,relacionado)};
     var sc=d.createElement('script');
     sc.textContent='('+function(){
       if(window.__revObras)return;window.__revObras=true;
@@ -553,10 +648,20 @@
       renderLista=function(){
         var ret=origLista.apply(this,arguments);
         try{
+          var porId=new Map(C.map(function(r){return [r.id,r]}));
           document.querySelectorAll('#list .row').forEach(function(row){
-            var r=C.find(function(x){return x.id===row.dataset.id});if(!r||r.status!=='cancelado')return;
-            var f=row.querySelector('.rs .f');if(!f||f.querySelector('.revq'))return;
+            var r=porId.get(row.dataset.id);if(!r)return;
+            var duplicidade=r.status==='duplicada'||r.duplicado_de;
+            if(!duplicidade&&r.status!=='cancelado')return;
+            var f=row.querySelector('.rs .f');if(!f)return;
             var aps=f.querySelector('.aps');if(!aps){aps=document.createElement('div');aps.className='aps';f.appendChild(aps)}
+            if(duplicidade&&!aps.querySelector('.obras-btn-par')){
+              var par=document.createElement('button');par.type='button';par.className='apv obras-btn-par';par.textContent='Comparar comprovantes';
+              par.onclick=function(ev){ev.preventDefault();ev.stopPropagation();window.__obrasCompararComprovantes(sb,r.id)};aps.appendChild(par);
+              var status=Array.from(row.querySelectorAll('.rs span')).find(function(s){return s.children.length===0&&s.textContent.trim()==='Foto duplicada'});
+              if(status)status.textContent=r.dup_decisao==='reprovada'||r.dup_decisao==='glosada'?'Duplicidade confirmada':'Duplicidade a conferir';
+            }
+            if(r.status!=='cancelado'||aps.querySelector('.revq'))return;
             var b=document.createElement('button');b.className='apv revq';b.title='Cancelado por engano? Volta a somar (pede o motivo)';b.textContent='↩ Reverter (voltar a Lançado)';
             b.onclick=function(ev){ev.stopPropagation();mudarStatus(r,'lancado',b)};aps.appendChild(b);
           });
@@ -570,7 +675,20 @@
         }catch(e){console.warn('[Portal] cancelados:',e)}
         return ret;
       };
-      var css2=document.createElement('style');css2.textContent='.apv.revq{background:#f59e0b;color:#111;border-color:#f59e0b;font-weight:700}#bulk .vercanc{margin-left:auto}';document.head.appendChild(css2);
+      var css2=document.createElement('style');css2.textContent=`
+        .apv.revq{background:#f59e0b;color:#111;border-color:#f59e0b;font-weight:700}#bulk .vercanc{margin-left:auto}
+        .apv.obras-btn-par{background:#152b48;color:#bfdbfe;border-color:#375c86}
+        .obras-par{width:min(1100px,calc(100% - 32px));max-height:calc(100vh - 32px);box-sizing:border-box;background:#131827;color:#e5edf9;border:1px solid #3b4964;border-radius:14px;padding:0;overflow:auto}
+        .obras-par::backdrop{background:rgba(3,6,14,.77)}
+        .obras-par header{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;background:#131827;border-bottom:1px solid #3b4964}
+        .obras-par h2,.obras-par h3{margin:0;color:inherit;font-size:1rem}
+        .obras-par-grade{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:16px}
+        .obras-par-grade section{min-width:0;background:#1c2336;padding:12px;border:1px solid #3b4964;border-radius:10px}
+        .obras-par-grade p{margin:5px 0 10px;color:#b9c9e2;font-size:.875rem}
+        .obras-par-grade img{display:block;max-width:100%;height:auto;margin:auto;background:#fff;border-radius:4px}
+        .obras-par-baixar{display:inline-block;margin-top:8px;color:#bfdbfe;font-size:.875rem}
+        @media(max-width:620px){.obras-par-grade{grid-template-columns:minmax(0,1fr)}}`;
+      document.head.appendChild(css2);
       if(C&&C.length){try{auditar();renderGeral();renderLista()}catch(e){}}
     }.toString()+')();';
     d.body.appendChild(sc);
