@@ -6,7 +6,7 @@
 (function(){
   if(window.__obrasPagamentos)return;window.__obrasPagamentos=true;
   var BASE=(function(){try{return new URL('obras/',document.currentScript.src).href}catch(e){return 'https://raqueri1970-sketch.github.io/portal-esposende-login/obras/'}})();
-  var V='20261130-comparar';
+  var V='20261130-foto-recibo';
   var ABAS=[
     {id:'cap',icone:'📊',rotulo:'Visão geral',titulo:'Despesas e pagamentos · visão geral',url:'obras-contas-pagar/'},
     {id:'pag',icone:'💳',rotulo:'Pagamentos (Presidente)',titulo:'Pagamentos · Presidente',url:'obras-presidente/'},
@@ -100,29 +100,33 @@
   }
   function paginaDoRecibo(r){
     var m=String(r.descricao||'').match(/\bPDF\s+p\.?\s*(\d+)\b/i);
-    var n=Number((r.ia_json&&r.ia_json.pagina)||(m&&m[1]));
-    return Number.isInteger(n)&&n>0?n:null;
+    var n=Number(r.pagina_pdf||(r.ia_json&&r.ia_json.pagina));
+    if(Number.isInteger(n)&&n>0)return n;
+    return m&&Number(m[1])>0?Number(m[1]):null;
   }
-  async function abrirComparacaoObras(d,sb,id,relacionado){
-    var dialog=d.createElement('dialog');dialog.className='obras-par';dialog.setAttribute('aria-label','Comparação de comprovantes');
+  function visualizadorObras(d,sb,comparar){
+    var label=comparar?'Comparação de comprovantes':'Foto do comprovante';
+    var dialog=d.createElement('dialog');dialog.className=comparar?'obras-par':'obras-par obras-par-individual';
+    dialog.setAttribute('aria-label',label);
     var titulo=d.createElement('header'),nome=d.createElement('h2'),fechar=d.createElement('button'),corpo=d.createElement('div');
-    nome.textContent='Comparação de comprovantes';fechar.className='btn';fechar.type='button';fechar.textContent='Fechar';
+    nome.textContent=label;fechar.className='btn';fechar.type='button';fechar.textContent='Fechar';
     fechar.onclick=function(){dialog.close()};titulo.append(nome,fechar);
-    corpo.className='obras-par-grade';corpo.textContent='Carregando comprovantes…';dialog.append(titulo,corpo);
+    corpo.className='obras-par-grade';corpo.textContent=comparar?'Carregando comprovantes…':'Carregando comprovante…';dialog.append(titulo,corpo);
     var urls=[],arquivos=new Map(),pdfs=new Map(),encerrado=false;
     dialog.addEventListener('close',function(){
       encerrado=true;urls.forEach(function(url){URL.revokeObjectURL(url)});
       pdfs.forEach(function(p){p.then(function(pdf){return pdf.destroy()}).catch(function(){})});dialog.remove();
     },{once:true});
     d.body.appendChild(dialog);dialog.showModal();
-    var cols='id,fornecedor,valor,descricao,data_despesa,hora_documento,status,dup_decisao,arquivo_path,arquivo_hash,ia_json,duplicado_de';
     async function consultar(chave,campo){
+      var cols='id,fornecedor,valor,descricao,data_despesa,status,dup_decisao,arquivo_path,arquivo_hash,pagina_pdf:ia_json->pagina,duplicado_de';
       var res=await sb.from('obras_comprovantes').select(cols).eq(campo||'id',chave).maybeSingle();
       if(res.error)throw res.error;return res.data;
     }
     async function mostrar(r,rotulo){
       var sec=d.createElement('section'),h=d.createElement('h3'),info=d.createElement('p'),visor=d.createElement('div');
-      h.textContent=rotulo;sec.append(h,info,visor);corpo.appendChild(sec);
+      if(rotulo){h.textContent=rotulo;sec.appendChild(h)}
+      visor.setAttribute('aria-live','polite');sec.append(info,visor);corpo.appendChild(sec);
       if(!r){info.textContent='Comprovante relacionado indisponível.';return}
       var n=paginaDoRecibo(r),dia=(r.data_despesa||'').slice(0,10).split('-').reverse().join('/');
       info.textContent=[brlTxt(Number(r.valor||0)),r.fornecedor,dia,n?'Página '+n:null].filter(Boolean).join(' · ');
@@ -133,40 +137,59 @@
         if(!arquivos.has(path))arquivos.set(path,sb.storage.from('obras-comprovantes').download(path).then(function(res){
           if(res.error||!res.data)throw new Error('Arquivo indisponível');return res.data;
         }));
-        var blob=await arquivos.get(path),imagem;
+        var blob=await arquivos.get(path),imagem,nomeArquivo=path.split('/').pop();
         if(encerrado)return;
         if(/\.pdf$/i.test(path)||blob.type==='application/pdf'){
-          var link=d.createElement('a'),urlPdf=URL.createObjectURL(blob);urls.push(urlPdf);
-          link.href=urlPdf;link.download=path.split('/').pop();link.textContent='Baixar PDF';link.className='obras-par-baixar';
-          sec.appendChild(link);
           if(!pdfs.has(path))pdfs.set(path,blob.arrayBuffer().then(abrirPdf));
           var pdf=await pdfs.get(path);
+          if(encerrado)return;
           if(!n&&pdf.numPages>1){visor.textContent='Página do comprovante sem referência no PDF.';return}
           imagem=await imagemDaPagina(d,pdf,n||1,Math.min(780,(visor.clientWidth||500)*1.3),true);
+          nomeArquivo='comprovante-pagina-'+(n||1)+'.png';
         }else{
           var url=URL.createObjectURL(blob);urls.push(url);
-          imagem=d.createElement('img');imagem.src=url;imagem.alt=rotulo;
-          imagem.onerror=function(){visor.textContent='Não foi possível mostrar a imagem.'};
+          imagem=d.createElement('img');imagem.src=url;imagem.alt=rotulo||'Foto do comprovante';
         }
-        if(!encerrado)visor.replaceChildren(imagem);
+        if(encerrado)return;
+        var link=d.createElement('a');
+        link.href=imagem.src;link.download=nomeArquivo;link.textContent='Baixar foto';link.className='obras-par-baixar';
+        imagem.onerror=function(){
+          if(encerrado)return;
+          visor.textContent='Não foi possível mostrar a imagem.';link.remove();
+        };
+        visor.replaceChildren(imagem);sec.appendChild(link);
       }catch(e){if(!encerrado)visor.textContent='Não foi possível abrir este comprovante.'}
     }
+    return {consulta:consultar,mostrar:mostrar,corpo:corpo,fechado:function(){return encerrado}};
+  }
+  async function abrirFotoObras(d,sb,r){
+    var v=visualizadorObras(d,sb,false);
     try{
-      var atual=await consultar(id),outro=atual&&(atual.duplicado_de||relacionado);
-      var original=outro?await consultar(outro):null;
+      var recibo=!r.arquivo_path||/\.pdf$/i.test(r.arquivo_path)?await v.consulta(r.id):r;
+      if(v.fechado())return;
+      if(!recibo){v.corpo.textContent='Comprovante indisponível.';return}
+      v.corpo.textContent='';
+      await v.mostrar(recibo);
+    }catch(e){if(!v.fechado())v.corpo.textContent='Não foi possível consultar o comprovante.'}
+  }
+  async function abrirComparacaoObras(d,sb,id,relacionado){
+    var v=visualizadorObras(d,sb,true);
+    try{
+      var atual=await v.consulta(id),outro=atual&&(atual.duplicado_de||relacionado);
+      var original=outro?await v.consulta(outro):null;
       if(atual&&!original){
         var ref=String(atual.descricao||'').match(/^Duplicado de ([A-Za-z0-9]+#\d+|[0-9a-f-]{36})\s/i);
-        if(ref)original=await consultar(ref[1],ref[1].includes('#')?'wa_msg_id':'id');
+        if(ref)original=await v.consulta(ref[1],ref[1].includes('#')?'wa_msg_id':'id');
       }
-      if(encerrado)return;
-      if(!atual){corpo.textContent='Comprovante indisponível.';return}
-      corpo.textContent='';
+      if(v.fechado())return;
+      if(!atual){v.corpo.textContent='Comprovante indisponível.';return}
+      v.corpo.textContent='';
       var rotulo=atual.dup_decisao==='reprovada'||atual.dup_decisao==='glosada'?'Duplicidade confirmada':atual.dup_decisao==='aprovada'?'Segundo comprovante':'Em conferência';
       if(original&&/^Foto reenviada|^PDF reenviado/.test(atual.descricao||'')&&atual.arquivo_hash&&atual.arquivo_hash===original.arquivo_hash){
-        atual=Object.assign({},atual,{arquivo_path:original.arquivo_path||atual.arquivo_path,ia_json:original.ia_json||atual.ia_json});
+        atual=Object.assign({},atual,{arquivo_path:original.arquivo_path||atual.arquivo_path,pagina_pdf:paginaDoRecibo(original)||paginaDoRecibo(atual)});
       }
-      await Promise.all([mostrar(original,original&&original.status==='lancado'?'Comprovante lançado':'Comprovante relacionado'),mostrar(atual,rotulo)]);
-    }catch(e){if(!encerrado)corpo.textContent='Não foi possível consultar os comprovantes.'}
+      await Promise.all([v.mostrar(original,original&&original.status==='lancado'?'Comprovante lançado':'Comprovante relacionado'),v.mostrar(atual,rotulo)]);
+    }catch(e){if(!v.fechado())v.corpo.textContent='Não foi possível consultar os comprovantes.'}
   }
   /* Totais em todo relatório (14/10/2026, pedido do Ricardo): os relatórios abertos em janela nova para imprimir/PDF
      (ex.: "Relatório de Despesas" do módulo Obras) ganham uma linha TOTAL com a quantidade e a soma de cada coluna de valor. */
@@ -537,9 +560,17 @@
     try{var w=d.defaultView;if(typeof w.abrir!=='function'||typeof w.mesmaDespesa!=='function'||typeof w.renderLista!=='function')return}catch(e){return}
     d.__revObras=true;
     w.__obrasCompararComprovantes=function(sb,id,relacionado){return abrirComparacaoObras(d,sb,id,relacionado)};
+    w.__obrasFotoComprovante=function(sb,r){return abrirFotoObras(d,sb,r)};
     var sc=d.createElement('script');
     sc.textContent='('+function(){
       if(window.__revObras)return;window.__revObras=true;
+      if(typeof verArquivo==='function'){
+        var verArquivoOriginal=verArquivo;
+        verArquivo=function(r){
+          if(r&&r.id&&C.some(function(x){return x.id===r.id}))return window.__obrasFotoComprovante(sb,r);
+          return verArquivoOriginal.apply(this,arguments);
+        };
+      }
       var hs=function(h){var m=String(h||'').match(/^\s*(\d{1,2}):(\d{2}):(\d{2})/);return m?(m[1].length<2?'0'+m[1]:m[1])+':'+m[2]+':'+m[3]:null};
       var aut=function(r){return String(r.autenticacao||'').replace(/\s+/g,'')};
       mesmaDespesa=function(a,b){
@@ -550,7 +581,7 @@
         if(!(fa===fb||fa.indexOf(fb)>=0||fb.indexOf(fa)>=0||fa.split(' ')[0]===fb.split(' ')[0]))return false;
         var ha=hs(a.hora_documento);return !!ha&&ha===hs(b.hora_documento);
       };
-      if(REGRAS&&REGRAS.duplicidade)REGRAS.duplicidade.e='Só é duplicidade quando é o MESMO documento: a mesma foto, o mesmo nº de autenticação/NSU/documento, ou o mesmo favorecido com o mesmo valor, a mesma data e a mesma hora ATÉ OS SEGUNDOS. Mesmo valor e data com horário diferente, só até os minutos ou sem horário NÃO é duplicidade. Compare as duas fotos — se for o mesmo pagamento cobrado duas vezes, glosar.';
+      if(REGRAS&&REGRAS.duplicidade)REGRAS.duplicidade.e='Só é duplicidade quando é o MESMO documento: a mesma foto, o mesmo nº de autenticação/NSU/documento, ou o mesmo favorecido com o mesmo valor, a mesma data e a mesma hora ATÉ OS SEGUNDOS. Mesmo valor e data com horário diferente, só até os minutos ou sem horário NÃO é duplicidade. Compare as duas fotos. Se já houve dois pagamentos, registre um apontamento de auditoria.';
       var css=document.createElement('style');
       css.textContent='.revbox{margin:12px 0 4px;padding:12px 14px;border:1px solid #f59e0b;border-radius:12px;background:rgba(245,158,11,.08);display:flex;flex-wrap:wrap;gap:8px;align-items:center}.revbox b{flex-basis:100%;font-size:14px}.revbox select{background:#0b1222;color:#e2e8f0;border:1px solid rgba(148,163,184,.35);border-radius:10px;padding:8px 10px;font:inherit}.revhist{margin-top:10px;font-size:13px;color:#cfd6ee}.revhist div{padding:4px 0;border-top:1px solid rgba(255,255,255,.07)}';
       document.head.appendChild(css);
@@ -596,18 +627,15 @@
                 '<b>'+esc2(x.fornecedor||'Fornecedor não lido')+'</b> · <b>'+brl2(x.valor)+'</b> · '+esc2(x.prestador||'')+'<br>'+
                 'Despesa de '+esc2(dtBR(x.data_despesa))+(x.hora_documento?' '+esc2(String(x.hora_documento).slice(0,8)):'')+' · enviada em <b>'+esc2(dtBR(x.wa_data,true))+'</b><br>'+
                 (pago?'<span style="color:#86efac">JÁ PAGO'+(x.ultimo_pagamento_numero?' no pagamento nº '+esc2(x.ultimo_pagamento_numero):'')+(x.pago_em?' em '+esc2(dtBR(x.pago_em)):'')+'</span>':'<span style="color:#fcd34d">Lançado, ainda a pagar</span>')+
-                '<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">'+(x.arquivo_path?'<button class="btn" data-igfoto="'+esc2(x.arquivo_path)+'">Ver a foto do lançamento</button>':'')+
+                '<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">'+(x.arquivo_path?'<button class="btn" data-igfoto="'+esc2(x.id)+'">Ver a foto do lançamento</button>':'')+
                 '<button class="btn" data-igabrir="'+esc2(x.id)+'">Abrir o lançamento</button></div></div>'}).join('')+
             '<div style="font-size:12px;color:#cbd5e1;margin-top:6px">Se este aqui é o certo, cancele o outro primeiro.</div>';
           box.appendChild(av);
-          av.querySelectorAll('[data-igfoto]').forEach(function(b){b.onclick=async function(ev){ev.stopPropagation();
-            var cx=b.parentNode.parentNode,ja=cx.querySelector('.igimg');if(ja){ja.remove();b.textContent='Ver a foto do lançamento';return}
-            var p=b.getAttribute('data-igfoto'),s=await sb.storage.from('obras-comprovantes').createSignedUrl(p,600);
-            if(s.error||!s.data){alert('Foto indisponível: '+(s.error?s.error.message:''));return}
-            var dv=document.createElement('div');dv.className='igimg';dv.style.marginTop='8px';
-            dv.innerHTML=/\.pdf$/i.test(p)?'<a class="btn" target="_blank" rel="noopener" href="'+esc2(s.data.signedUrl)+'">Abrir o PDF</a>'
-              :'<img src="'+esc2(s.data.signedUrl)+'" alt="foto do lançamento" style="max-width:100%;max-height:520px;border-radius:8px;border:1px solid rgba(255,255,255,.15)">';
-            cx.appendChild(dv);b.textContent='Esconder a foto'}});
+          av.querySelectorAll('[data-igfoto]').forEach(function(b){b.onclick=function(ev){
+            ev.stopPropagation();
+            var original=l.find(function(x){return x.id===b.dataset.igfoto});
+            if(original)window.__obrasFotoComprovante(sb,original);
+          }});
           av.querySelectorAll('[data-igabrir]').forEach(function(b){b.onclick=function(ev){ev.stopPropagation();
             var el=document.querySelector('[data-id="'+b.getAttribute('data-igabrir')+'"]');
             if(!el){alert('O lançamento não está na lista atual (filtro). Procure por: '+(l[0].fornecedor||'')+' '+brl2(l[0].valor));return}
@@ -683,6 +711,8 @@
         .obras-par header{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;background:#131827;border-bottom:1px solid #3b4964}
         .obras-par h2,.obras-par h3{margin:0;color:inherit;font-size:1rem}
         .obras-par-grade{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:16px}
+        .obras-par.obras-par-individual{width:min(720px,calc(100% - 32px))}
+        .obras-par-individual .obras-par-grade{grid-template-columns:minmax(0,1fr)}
         .obras-par-grade section{min-width:0;background:#1c2336;padding:12px;border:1px solid #3b4964;border-radius:10px}
         .obras-par-grade p{margin:5px 0 10px;color:#b9c9e2;font-size:.875rem}
         .obras-par-grade img{display:block;max-width:100%;height:auto;margin:auto;background:#fff;border-radius:4px}
