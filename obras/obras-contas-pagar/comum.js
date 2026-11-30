@@ -526,7 +526,7 @@ function ccBuscadorHTML() {
 // ---------- Fundo do prestador (25/10/2026, pedido do Ricardo: "mais simples") ----------
 // Recebeu R$ 10 mil para usar. Gastou 8 → tem 2 com ele → a empresa reembolsa 8 → volta a ter 10. E assim por diante.
 // Fundo = adiantamento ainda não descontado (sem glosa e sem crédito de PIX); gastou = despesas ainda não reembolsadas.
-// O fundo é sempre R$ 10 mil (Jhony e Josemar). Se ele recebeu menos (ex.: Josemar R$ 9.999,74), a diferença entra no reembolso.
+// O fundo configurado vem de obras_saldo_prestador. Prestadores sem valor específico usam o padrão.
 const FUNDO_FIXO = 10000;
 // Fundo por prestador (17/11/2026): vem da view (obras_fundo_prestador; Jhony 12 mil). É o ALVO da recarga, não dinheiro entregue.
 const fundoDe = s => Number(s && s.fundo) > 0 ? Number(s.fundo) : FUNDO_FIXO;
@@ -573,7 +573,7 @@ function cicloHTML(ci, s) {
     saldo: r2(Number(s.adiantamento_disponivel || 0) - Number(s.em_aberto || 0) - Number(s.com_financeiro || 0)), recarga: Number(s.saldo_devedor || 0)};
   const cx = (l, v, c, sub) => `<div><b style="color:${c}">${brl(v)}</b><span>${l}${sub ? ' · ' + sub : ''}</span></div>`;
   return `<div class="mini">${cx('saldo inicial', ci.ini, '#e2e8f0')}${cx('entrada', ci.entrada, '#86efac')}
-      ${cx('saída', ci.saida, '#fdba74', ci.n + ' recibo(s)')}${cx('saldo', ci.saldo, ci.saldo < 0 ? '#fca5a5' : '#86efac')}${cx('recarga', ci.recarga, '#93c5fd')}${ci.glosa && Math.abs(ci.glosa) > 0.004 ? cx('divergência', ci.glosa, '#7dd3fc') : ''}</div>
+      ${cx('saída', ci.saida, '#fdba74', ci.n + ' recibo(s)')}${cx('saldo', ci.saldo, ci.saldo < 0 ? '#fca5a5' : '#86efac')}${cx('recarga', ci.recarga, '#93c5fd', 'fundo de ' + brl(fundoDe(s)))}${ci.glosa && Math.abs(ci.glosa) > 0.004 ? cx('divergência', ci.glosa, '#7dd3fc') : ''}</div>
     ${ci.desde ? `<div class="small mut" style="margin:-4px 0 6px">desde a recarga de ${dBR(ci.desde.slice(0, 10))} às ${ci.desde.slice(11)} (${brl(ci.deposito)})${ci.faltou > 0.004 ? ` · a saída inclui ${brl(ci.faltou)} de recibos de antes que o depósito não pagou` : ''}</div>` : ''}`;
 }
 // Cartão do prestador nas listas: Recarga em destaque e Saldo inicial · Saída · Saldo
@@ -605,7 +605,7 @@ function contaSemanal(prestador, desp, pags, adis, saldo, periodo = {}) {
   let corr = 0;
   const sem = [...m.values()].sort((a, b) => a.sem.localeCompare(b.sem)).map(w => {
     const ini = corr, fim = somaDias(w.sem, 6); corr = r2(corr + w.ent - w.sai);
-    // recarga devida = o que faltava no começo da semana para ele ter os R$ 10 mil (só a partir da semana em que o fundo começou)
+    // A recarga se aplica a partir da semana em que o fundo começou.
     const temFundo = inicioFundo && inicioFundo <= fim, devida = temFundo ? recargaDe(ini, fundoDe(saldo)) : 0;
     return {sem: w.sem, fim, ini, devida, ent: r2(w.ent), dif: r2(w.ent - devida), sai: r2(w.sai), saldo: corr, recarga: recargaDe(corr, fundoDe(saldo))};
   });
@@ -628,14 +628,15 @@ function cicloAtual(prestador, desp, pags, adis, saldo) {
   // Saldo inicial = o que sobrava antes do depósito (depositou 2 mil → tinha 8 mil); Entrada = depósito + glosas/ajustes do fundo;
   // Saída = recibos ainda não reembolsados. Saldo = inicial + entrada − saída (= o do sistema); Recarga = 10 mil − saldo.
   // Regra (25/10/2026, Ricardo): Entrada = exatamente o PIX recebido; a divergência (glosa) fica separada, fora do saldo e da recarga
-  const fundo = Math.max(disp, FUNDO_FIXO);  // fundo sempre 10 mil (Josemar recebeu 9.999,74: conta como 10 mil)
+  const alvo = fundoDe(saldo);
+  const fundo = alvo === FUNDO_FIXO ? Math.max(disp, FUNDO_FIXO) : disp;
   const ini = r2(fundo - ult.valor), entrada = r2(ult.valor), glosa = r2(Number(saldo.divergencia || 0));
   const saida = r2(Number(saldo.em_aberto || 0) + Number(saldo.com_financeiro || 0)), saldoFim = r2(ini + entrada - saida);
   // recibos de ANTES da recarga que o PIX não pagou (ainda em aberto) — já estão na Saída
   const fora = desp.filter(d => d.prestador === prestador && d.status === 'lancado' && Number(d.saldo) > 0 && d.data_despesa && quando(d) < t0)
     .sort((a, b) => quando(a).localeCompare(quando(b)));
   const faltou = r2(fora.reduce((t, d) => t + Number(d.saldo), 0));
-  return {pix: ult.pix || {valor_pago: ult.valor}, deposito: ult.valor, desde: t0, ini, entrada, glosa, saida, saldo: saldoFim, recarga: recargaDe(saldoFim, fundoDe(saldo)),
+  return {pix: ult.pix || {valor_pago: ult.valor}, deposito: ult.valor, desde: t0, ini, entrada, glosa, saida, saldo: saldoFim, recarga: recargaDe(saldoFim, alvo),
     n: Number(saldo.itens_abertos || 0), fora, faltou, quando};
 }
 // Semana a semana: saldo inicial + depositado − gastos = saldo final; recarga devida × depositado mostra se completou os 10 mil
