@@ -7,6 +7,7 @@
 <meta name="theme-color" content="#080f1c">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="ponto-mensal-core.js?v=20261202-1"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:dark;--fa-bg:#070b13;--fa-panel:#0b1422;--fa-panel2:#101b2b;--fa-border:#1d2b40;--fa-text:#edf4fc;--fa-muted:#91a4ba;--fa-blue:#3b82f6;--fa-blue-soft:rgba(59,130,246,.14);--fa-green:#18b982;--fa-green-soft:rgba(24,185,130,.12);--fa-amber:#f3ad38;--fa-amber-soft:rgba(243,173,56,.12);--fa-red:#ff526b;--fa-red-soft:rgba(255,82,107,.12)}
@@ -278,7 +279,7 @@ td{font-size:12px;padding:10px 12px;color:#d3dbe5;border-bottom:1px solid var(--
 <main class="fa-wrap">
   <div class="fa-head"><div><div class="fa-kicker">Auditoria de RH · Folha de pagamento</div><h1 class="fa-title">Faltas e Atrasos</h1>
     <div class="fa-period"><span class="fa-period-label">Período</span><span class="fa-period-value" id="faPeriod">Aguardando arquivos</span><span class="fa-period-state"><i class="fa-dot" id="faDot"></i><span id="faState">Buscando os últimos arquivos salvos… (quadro "Arquivos do período" no final da página)</span></span></div></div>
-    <div class="fa-actions"><button class="fa-btn primary" id="fa-board" disabled onclick="faBoard()">Relatório da Diretoria</button><select class="fa-input fa-rep" id="faRep" onchange="faRep(this)" aria-label="Outros relatórios"><option value="">Outros relatórios…</option><option value="cc-issues">PDF conta corrente · só divergências</option><option value="cc-all">PDF conta corrente · completa</option><option value="bank">PDF banco de horas</option><option value="mirror">PDF espelho de ponto</option><option value="xlsx">Excel completo</option></select><button class="fa-btn" onclick="fa$('faLoad').scrollIntoView({behavior:'smooth'})">Arquivos</button><button class="fa-btn" id="faProcessTop" onclick="faProcess()" disabled>Atualizar análise</button><span hidden><select id="faPrintScope"><option value="issues">issues</option><option value="all">all</option></select><button id="fa-print" disabled></button><button id="fa-export" disabled></button></span></div></div>
+    <div class="fa-actions"><a class="fa-btn" href="mensal.html?v=20261202-1" style="text-decoration:none" title="Faltas, atrasos, atestados e afastados mês a mês e acumulado do ano; carregar o espelho de cada mês">📅 Mês a mês e ano</a><button class="fa-btn primary" id="fa-board" disabled onclick="faBoard()">Relatório da Diretoria</button><select class="fa-input fa-rep" id="faRep" onchange="faRep(this)" aria-label="Outros relatórios"><option value="">Outros relatórios…</option><option value="cc-issues">PDF conta corrente · só divergências</option><option value="cc-all">PDF conta corrente · completa</option><option value="bank">PDF banco de horas</option><option value="mirror">PDF espelho de ponto</option><option value="xlsx">Excel completo</option></select><button class="fa-btn" onclick="fa$('faLoad').scrollIntoView({behavior:'smooth'})">Arquivos</button><button class="fa-btn" id="faProcessTop" onclick="faProcess()" disabled>Atualizar análise</button><span hidden><select id="faPrintScope"><option value="issues">issues</option><option value="all">all</option></select><button id="fa-print" disabled></button><button id="fa-export" disabled></button></span></div></div>
   <div class="fa-alert" id="faAlert"><span class="fa-alert-ico">!</span><div id="faAlertText"></div></div>
 
 
@@ -522,13 +523,23 @@ async function faAddFiles(list){
     else if(/\.(xlsx|xls|xlsm|csv|pdf)$/i.test(f.name))list.push(f);
     else rejects.push('<b>'+faEsc(f.name)+'</b>: tipo de arquivo não lido (use .xlsx, .xls, .csv, .pdf, .rar ou .zip).')}
   if(!list.length){fa$('faRejects').innerHTML=rejects.join('<br>');fa$('faProgress').textContent='';faToast('Selecione planilhas .xlsx, .xls, .csv, o PDF do espelho de ponto ou o .rar/.zip com eles.');return}
+  list.sort((a,b)=>(/\.pdf$/i.test(a.name)?1:0)-(/\.pdf$/i.test(b.name)?1:0));
   for(const f of list){
     fa$('faProgress').textContent='Lendo '+f.name+'…';await faTick();
     try{
       if(/\.pdf$/i.test(f.name)){
         const txt=await faPdfText(f,async(p,n)=>{fa$('faProgress').textContent='Lendo espelho de ponto: página '+p+' de '+n+'…';await faTick()});
         const emps=faMirrorParse(txt);if(!emps.length){rejects.push('<b>'+faEsc(f.name)+'</b>: o PDF não parece um Espelho de Ponto do AbsisRH (não encontrei "Funcionario.:").');continue}
-        faInputs.mirror=await faMirrorPack(faMirrorSummarize(emps,f.name));faMirrorFile=f;faMirrorDoc=null;await faMirrorUpload(f,faInputs.mirror);faSlots.mirror={file:{name:f.name},meta:faInputs.mirror.meta,savedAt:null};continue;
+        /* Histórico mês a mês (rh_ponto_mensal) e trava: espelho de outro mês não substitui o espelho do período do ponto */
+        let pmR=null;try{if(window.PontoMensal)pmR=PontoMensal.resumir(txt,f.name)}catch(e){console.warn('[Faltas] histórico mensal:',e.message)}
+        const pEnd=faInputs.point&&faInputs.point.meta&&faInputs.point.meta.end;
+        if(pmR&&pEnd&&pmR.fim!==pEnd){
+          try{if(faSb&&faPrivateUser){fa$('faProgress').textContent='Guardando '+pmR.rotulo+' no histórico mês a mês…';await faTick();await PontoMensal.guardar(faSb,pmR,f);rejects.push('<b>'+faEsc(f.name)+'</b>: é o espelho de <b>'+pmR.rotulo+'</b> ('+faBR(pmR.ini)+' a '+faBR(pmR.fim)+'), não do período do ponto (até '+faBR(pEnd)+'). Não substituí o espelho do período; foi gravado no <a href="mensal.html" style="color:#9fc3ff">histórico mês a mês</a>.')}
+            else rejects.push('<b>'+faEsc(f.name)+'</b>: é o espelho de '+pmR.rotulo+', não do período do ponto (até '+faBR(pEnd)+'). Não usei.')}
+          catch(e){rejects.push('<b>'+faEsc(f.name)+'</b>: espelho de '+pmR.rotulo+' (outro período); não consegui gravar no histórico: '+faEsc(e.message||e))}
+          continue}
+        faInputs.mirror=await faMirrorPack(faMirrorSummarize(emps,f.name));if(pmR)faInputs.mirror.periodo={ini:pmR.ini,fim:pmR.fim,rotulo:pmR.rotulo};faMirrorFile=f;faMirrorDoc=null;await faMirrorUpload(f,faInputs.mirror);
+        if(pmR&&faSb&&faPrivateUser)try{await PontoMensal.salvar(faSb,pmR,faInputs.mirror.pdfPath||null)}catch(e){console.warn('[Faltas] histórico mensal:',e.message||e)}faSlots.mirror={file:{name:f.name},meta:faInputs.mirror.meta,savedAt:null};continue;
       }
       const r=await faReadFile(f);
       if(!r.kind){rejects.push(faRejectReason(r));continue}
@@ -904,6 +915,9 @@ function faCompute(inp){
   const workdays=start&&end?faWorkdays(start,end):0;
   const estabs=new Set(events.map(e=>e.estab).filter(Boolean));
   const warnings=[];
+  if(inp.mirror&&meta.end){const MN=['JANEIRO','FEVEREIRO','MARCO','ABRIL','MAIO','JUNHO','JULHO','AGOSTO','SETEMBRO','OUTUBRO','NOVEMBRO','DEZEMBRO'],pm=inp.mirror.periodo,
+    nm=String(inp.mirror.file||'').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,''),mi=MN.findIndex(m=>nm.includes(m)),endM=+meta.end.slice(5,7);
+    if(pm?pm.fim!==meta.end:(mi>=0&&mi+1!==endM))warnings.push('ATENÇÃO: o espelho de ponto salvo ('+inp.mirror.file+(pm?', '+pm.rotulo:'')+') não é do período do ponto (até '+faBR(meta.end)+'). Os números do espelho e do banco de horas não são deste período — carregue o espelho do período no quadro de arquivos. Espelhos de outros meses ficam no histórico "📅 Mês a mês e ano".')}
 
   /* --- Base ATIVOS --- */
   const roster={byCode:new Map(),byCpf:new Map(),scoped:[],date:R?.date||null,file:R?.file||null};
