@@ -42,7 +42,7 @@ body.pm-embed .pm-top{display:none}
 .pm-card .pm-num{font-size:27px;font-weight:800;margin:5px 0 2px;color:var(--c);font-variant-numeric:tabular-nums}.pm-card .pm-num small{font-size:12px;color:#9fb2c8;font-weight:600;margin-left:4px}
 .pm-kv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;border-top:1px solid #1b2a40;padding-top:7px;margin-top:6px}.pm-kv div{font-size:9px;color:#7f93ab;text-transform:uppercase}.pm-kv b{display:block;font-size:13px;color:#e8f0fa;text-transform:none;margin-top:2px}
 .pm-cmp{display:flex;gap:5px;flex-wrap:wrap;margin:6px 0 0}.pm-tag{font-size:9.5px;font-weight:700;border-radius:20px;padding:2px 8px;background:#14233a;color:#c3d3e6}.pm-tag.up{background:rgba(255,82,107,.15);color:#ff8fa0}.pm-tag.down{background:rgba(24,185,130,.15);color:#53e0ad}
-.pm-card .pm-foot{font-size:9px;color:#6f86a0;margin-top:auto;padding-top:6px}.pm-card .pm-foot:after{content:" · clique: de onde vem ›";color:#5d86b8;font-weight:700}
+.pm-card .pm-foot{font-size:9px;color:#6f86a0;margin-top:auto;padding-top:6px}.pm-card .pm-foot:after{content:"  ›";color:#5d86b8;font-weight:700}
 .pm-apd>summary{list-style:none;cursor:pointer}.pm-apd>summary::-webkit-details-marker{display:none}.pm-apd h3{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0}.pm-aps{font-size:11.5px;font-weight:600;opacity:.85}.pm-apt{margin-left:auto;font-size:11px;font-weight:700;color:#7fb2ff}.pm-apt::after{content:"▸ clique para ver"}.pm-apd[open] .pm-apt::after{content:"▾ recolher"}.pm-apd[open]>summary{margin-bottom:8px}
 .pm-dhead{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;flex-wrap:wrap;margin:6px 0 4px}.pm-dhead h2{margin:0;font-size:19px}.pm-dhead p{margin:4px 0 0;font-size:12px;opacity:.8}.pm-dact{display:flex;gap:8px}
 .pm-dsec{display:flex;gap:10px;align-items:center;margin:20px 0 4px;border-top:1px solid var(--pm-border);padding-top:14px}.pm-dsec>span{width:28px;height:28px;border-radius:8px;background:#1e3a66;color:#cfe1ff;display:grid;place-items:center;font-weight:800}.pm-dsec b{display:block;font-size:15px}.pm-dsec small{font-size:11.5px;opacity:.75}
@@ -381,11 +381,12 @@ function pmCmpTags(fv,lowerBetter=true,iniFv=null){
   if(pmView==='ano'&&iniFv)return tag(iniFv(pmV.T),'vs início ('+pmBR(pmV.ini)+')');
   if(pmView==='ano'){const n=pmV.rows.length;return n?'<span class="pm-tag">média por mês: '+pmN(cur/n,cur/n<10?1:0)+'</span>':''}
   if(R.prev)h+=tag(fv(R.prev),'vs '+R.prevL);
-  if(R.others&&R.others.length)h+=tag(R.others.reduce((s,t)=>s+fv(t),0)/R.others.length,'vs média');
   return h||'<span class="pm-tag">sem mês anterior para comparar</span>';
 }
 function pmCard(o){return '<div class="pm-card" style="--c:'+o.c+'" onclick="pmCompos(\''+o.k+'\')"><h4>'+o.t+'</h4><div class="pm-num">'+o.v+(o.u?'<small>'+o.u+'</small>':'')+'</div>'+
-  '<div class="pm-kv">'+o.kv.map(x=>'<div>'+x[0]+'<b'+(x[2]?' style="color:'+x[2]+'"':'')+'>'+x[1]+'</b></div>').join('')+'</div>'+(o.nocmp?'':'<div class="pm-cmp">'+pmCmpTags(o.fv,o.lb!==false,o.ini)+'</div>')+(o.p?'<div class="pm-muted" style="font-size:10.5px;margin-top:5px">'+o.p+'</div>':'')+'<div class="pm-foot">'+(o.foot||pmV.per)+'</div></div>'}
+  '<div class="pm-kv">'+o.kv.map(x=>'<div>'+x[0]+'<b'+(x[2]?' style="color:'+x[2]+'"':'')+'>'+x[1]+'</b></div>').join('')+'</div>'+(o.nocmp?'':'<div class="pm-cmp">'+pmCmpTags(o.fv,o.lb!==false,o.ini)+'</div>')+'<div class="pm-foot">'+pmCardData(o)+'</div></div>'}
+/* rodapé do card: só a data da base (posição para saldo, período para movimento) */
+function pmCardData(o){return /^(neg|pos|liq)$/.test(o.k)?'posição de '+pmBR(pmV.fim):pmBR(pmV.ini).slice(0,5)+' a '+pmBR(pmV.fim)}
 function pmCards(list,n){return '<div class="pm-cards" style="--n:'+(n||list.length)+'">'+list.map(pmCard).join('')+'</div>'}
 
 /* ================= Definições por menu ================= */
@@ -762,7 +763,7 @@ function pmRx(){const V=pmV,R=pmRefs(),ano=pmView==='ano',n=V.rows.length;
     const t=(ref,l)=>{if(ref==null||!isFinite(ref))return;if(!ref&&!cur){out.push('<span class="c0">= '+l+'</span>');return}if(!ref){out.push('<span class="'+(lowerBetter?'cb':'cg')+'">novo · '+l+'</span>');return}
       const d=(cur-ref)/Math.abs(ref),bad=Math.abs(d)<0.005?null:(d>0)===lowerBetter;out.push('<span class="'+(bad==null?'c0':bad?'cb':'cg')+'">'+(d>0?'▲ +':d<0?'▼ −':'= ')+pmN(Math.abs(d)*100,1)+'% '+l+'</span>')};
     if(ano){const L=V.L.map(x=>fv(V.month.get(x.competencia).T));if(L.length<2)return '<span class="c0">1 mês no período</span>';const h=Math.floor(L.length/2),a=L.slice(0,h).reduce((s,x)=>s+x,0)/h,b=L.slice(-h).reduce((s,x)=>s+x,0)/h;if(!a&&!b)return '<span class="c0">sem ocorrência</span>';if(!a)return '<span class="'+(lowerBetter?'cb':'cg')+'">surgiu nos últimos '+h+' meses</span>';const d=(b-a)/Math.abs(a),bad=Math.abs(d)<0.005?null:(d>0)===lowerBetter;return '<span class="'+(bad==null?'c0':bad?'cb':'cg')+'">'+(d>0?'▲ +':d<0?'▼ −':'= ')+pmN(Math.abs(d)*100,1)+'% média dos últimos '+h+' × primeiros '+h+' meses</span>'}
-    if(R.prev)t(fv(R.prev),'vs '+R.prevL);if(R.others&&R.others.length)t(R.others.reduce((s,x)=>s+fv(x),0)/R.others.length,'vs média');return out.join('')||'<span class="c0">sem mês anterior</span>'};
+    if(R.prev)t(fv(R.prev),'vs '+R.prevL);return out.join('')||'<span class="c0">sem mês anterior</span>'};
   return {V,ano,n,cmp}}
 /* gráficos claros (SVG) */
 function pmRxBars(series,labelFn,o={}){const V=pmV,W=o.W||560,H=o.H||190,pl=44,pb=22,pt=16,MS=V.L,bw=(W-pl-6)/Math.max(MS.length,1);
@@ -781,7 +782,7 @@ function pmRxHBars(rows,o={}){const mx=Math.max(1,...rows.map(r=>r.v));return '<
 function pmReport(){
   if(!pmV){pmToast('Nada para imprimir ainda.');return}
   const {V,ano,n,cmp}=pmRx(),T=V.T,q=T.pessoas||1,logo=new URL('logo-esposende.jpg',location.href).href;pmGroups();
-  const card=(cor,tit,big,u,kv,c,nota)=>'<div class="k" style="--c:'+cor+'"><div class="kt">'+tit+'</div><div class="kb">'+big+(u?'<small>'+u+'</small>':'')+'</div><div class="kv">'+kv.map(x=>'<div><span>'+x[0]+'</span><b>'+x[1]+'</b></div>').join('')+'</div><div class="kc">'+c+'</div>'+(nota?'<div class="kn">'+nota+'</div>':'')+'</div>';
+  const card=(cor,tit,big,u,kv,c,nota)=>'<div class="k" style="--c:'+cor+'"><div class="kt">'+tit+'</div><div class="kb">'+big+(u?'<small>'+u+'</small>':'')+'</div><div class="kv">'+kv.map(x=>'<div><span>'+x[0]+'</span><b>'+x[1]+'</b></div>').join('')+'</div><div class="kc">'+c+'</div></div>';
   const H=m=>pmN((m||0)/60,0)+'h',fim=pmBR(V.fim),semF=pmFolha?V.rows.filter(r=>!pmFolha.has(r.competencia)).map(r=>r.rotulo):[];
   const fP=V.ppl.filter(p=>p.fD+p.fbD>0||p.fM>0).length,fal=T.falta,fD=fal.d+fal.b.d,fR=fal.R+fal.b.R,fM=fal.m+fal.b.m,B=T.banco,liq=B.fim.neg.R+B.fim.pos.R,vn=B.fim.neg.h-B.ini.neg.h;
   const per=ano?'Acumulado '+V.rows[0].rotulo.slice(0,3)+' a '+V.rows[V.rows.length-1].rotulo+' ('+n+' meses)':V.rows[0].rotulo;
