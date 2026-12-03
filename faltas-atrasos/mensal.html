@@ -74,7 +74,7 @@ table.pm-t{width:100%;border-collapse:collapse;font-size:11px}.pm-t th{position:
 </head>
 <body>
 <div class="pm-top">
-  <a class="pm-btn" href="index.html" title="Voltar ao painel Faltas e Atrasos do período">← Faltas e Atrasos</a>
+  <a class="pm-btn" href="index.html?v=20261203-6" title="Análise do período: carregar arquivos, conta corrente ponto × folha e casos para ação">Análise do período (conta corrente) ›</a>
   <img src="logo-esposende.jpg" alt="Esposende"><div><b>Recursos Humanos</b><small>AUDITORIA &amp; CONTROLE</small></div>
   <div class="pm-r" id="pmSession">Conectando à base…</div>
 </div>
@@ -173,6 +173,7 @@ async function pmLoadRows(render=true){
   if(r.error){pmAlert('Sem acesso ao histórico mensal: '+pmEsc(r.error.message),'red');return}
   pmRows=r.data||[];
   const anos=[...new Set(pmRows.map(x=>+x.competencia.slice(0,4)))];const hoje=new Date().getFullYear();if(!anos.includes(hoje))anos.push(hoje);anos.sort();
+  if(pmView==='ultimo')pmView=pmRows.length?pmRows[pmRows.length-1].competencia:'ano';
   if(pmView!=='ano'&&pmRows.some(x=>x.competencia===pmView))pmAno=+pmView.slice(0,4);
   if(!pmAno||!anos.includes(pmAno))pmAno=pmRows.length?+pmRows[pmRows.length-1].competencia.slice(0,4):hoje;
   pmEl('pmAno').innerHTML=anos.map(a=>'<option'+(a===pmAno?' selected':'')+'>'+a+'</option>').join('');

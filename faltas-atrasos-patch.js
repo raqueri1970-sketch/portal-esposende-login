@@ -1,9 +1,10 @@
 /* Faltas e Atrasos · módulo do Portal Executivo Esposende */
 (function(){
   if(window.__faltasAtrasosPortal)return;window.__faltasAtrasosPortal=true;
-  var V='20261203-5';
+  var V='20261203-6';
   var BASE=(function(){try{return new URL('./',document.currentScript.src).href}catch(e){return location.origin+'/portal-esposende-login/'}})();
-  var URL_MOD=BASE+'faltas-atrasos/index.html?v='+V;
+  /* abre direto no Relatório da Diretoria novo (mês mais recente); a análise do período fica no botão do próprio relatório */
+  var URL_MOD=BASE+'faltas-atrasos/mensal.html?menu=dir&comp=ultimo&v='+V;
   function abrir(d){
     var ov=d.getElementById('faltas-atrasos-portal');
     if(!ov){
