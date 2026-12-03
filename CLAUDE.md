@@ -13,6 +13,9 @@ Decisão da Controladoria (09/11/2026). Qualquer card de indicador, novo ou alte
 8. **Valor do card em R$ inteiro e legível**; centavos só no detalhe.
 9. **Conferir antes de publicar.** Recalcular o número pela nuvem (SQL em `portal_sync`) ou pelo arquivo de origem e bater com o card.
 
+## Regra geral: apontamentos de auditoria (vale para TODO painel de auditoria, sempre)
+Pedido da Auditoria de RH (03/12/2026). Todo painel/relatório de auditoria traz uma seção **⚑ Apontamentos de auditoria**, gerada a partir dos dados, com: achado, gravidade (alta/média/atenção), quantidade, impacto estimado em R$, por que é apontamento (critério e base legal/regra) e recomendação objetiva; clicar abre a lista de quem/o quê compõe o achado. Os principais apontamentos aparecem também na visão geral, no relatório impresso (primeira seção) e no Excel (aba Apontamentos). Achado é indício para apurar, nunca conclusão.
+
 ## Outras regras
 - Relatórios (impressão, PDF, Excel) sempre com a logo oficial da Esposende — ver `skills-esposende/README.md`.
 - Telas novas dentro do Portal usam classes CSS com prefixo próprio (ex.: `acl-`, `apn-`), porque o CSS do Portal tem regras genéricas.
