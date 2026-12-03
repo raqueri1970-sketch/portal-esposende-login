@@ -76,3 +76,6 @@ Auditar folha, funcionário, cargo, loja e faixas autorizadas. Detectar valores 
 - Nenhum dado pessoal em arquivo público: o `rh-folhas/base-folhas.b64` da 1ª versão foi removido (repositório e GitHub Pages são públicos).
 - Auditoria completa (parecer, comissões, CNAB) continua sendo a de 06/2026; 07–10 aparecem como "Só folha".
 - Fonte e geração: repositório `sistema-de-auditoria`, pasta `rh-auditoria/` (`ferramentas/gerar_patch_portal.py`). Se o arquivo do Storage já trouxer as telas, o patch não faz nada.
+
+## ⚑ Apontamentos de auditoria da folha (03/12/2026)
+`rh-folhas/apontamentos.js` (carregado por `rh-folhas-patch.js` depois de `folhas.js`, usa o componente comum `rh-apontamentos.js` / `RHAp`). Compara a folha mais recente com as anteriores e aponta: pagamento depois do desligamento (alta), mesmo CPF em mais de uma matrícula ativa (alta), redução de salário contratual (alta, CF 7º VI / CLT 468), aumento ≥ 20% sem troca de cargo (média), hora extra nas 3 últimas folhas ≥ R$ 300 (média, Súmula 291), descontos > 70% do bruto (média, CLT 462), ativo sem pagamento (média), bruto ≥ 1,6× a própria média e +R$ 1.500 (atenção). Bloco completo acima de Anomalias, 3 principais abaixo do banner do Dashboard, clique abre a lista e o histórico do funcionário; botões Relatório (com logo) e Excel (aba Apontamentos).
