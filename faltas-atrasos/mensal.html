@@ -164,7 +164,7 @@ async function pmInit(){
     const a=await pmSb.auth.getUser();
     if(a.error||!a.data?.user){pmEl('pmSession').textContent='Sem sessão do Portal';pmAlert('Entre no Portal com usuário de RH para ver e carregar os espelhos (a base é privada).','red');return}
     pmUser=a.data.user;pmEl('pmSession').textContent='Conectado · '+(pmUser.email||'');
-    await Promise.all([pmLoadRows(false),pmLoadReg(),pmLoadFolhas()]);
+    await Promise.all([pmLoadRows(false),pmLoadReg(),pmLoadFolhas(),pmLoadDesl()]);
     await pmRender();pmStoreScan();
   }catch(e){console.error(e);pmAlert('Não foi possível abrir a base: '+pmEsc(e.message||e),'red')}
 }
@@ -189,13 +189,25 @@ async function pmLoadReg(){
 }
 /* Folhas (Central de Auditoria RH): salário contratual (2004) por matrícula e competência */
 /* rubricas de desconto de ausência: falta (1356), atraso (1354), DSR (1357) e qualquer desconto de falta/atraso/DSR/banco de horas */
+const PM_DSCB_RE=/banco de horas|horas negativ|hora negativ|saldo negativ/;
 const PM_DSC_RE=/falta|atraso|dsr|repouso|banco de horas|horas negativ|hora negativ|saldo negativ/;
+/* desligados do RH (lista de desligados) — completa as saídas de meses sem folha */
+let pmDesl=new Map();
+async function pmLoadDesl(){try{const r=await pmSb.from('cred_desligados').select('matricula,saida').limit(20000);if(r.error)throw r.error;(r.data||[]).forEach(x=>{const c=PM.code(x.matricula||''),d=String(x.saida||'').slice(0,10);if(c&&d)pmDesl.set(c,d)})}catch(e){console.warn('[Ponto mensal] desligados:',e.message||e)}}
+/* quadro do período: ativos no fim, admitidos e demitidos entre o início e o fim do ponto */
+function pmIsoD(v){const s=String(v||'');let m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);if(m)return m[0];m=s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);return m?m[3]+'-'+m[2]+'-'+m[1]:''}
+function pmQuadroDe(rows){const ini=rows[0].periodo_ini,fim=rows[rows.length-1].periodo_fim,dem=new Map(),adm=new Set();let semF=0;
+  pmDesl.forEach((d,c)=>{if(d>=ini&&d<=fim)dem.set(c,d)});
+  if(pmFolha)pmFolha.forEach(f=>f.forEach((v,c)=>{const dd=pmIsoD(v.desl),da=pmIsoD(v.adm);if(dd&&dd>=ini&&dd<=fim)dem.set(c,dd);if(da&&da>=ini&&da<=fim)adm.add(c)}));
+  if(pmFolha)rows.forEach(r=>{if(!pmFolha.has(r.competencia))semF++});
+  const last=rows[rows.length-1],L=pmDados.get(last.competencia)||[],ativos=L.filter(p=>!(dem.has(p.c)&&dem.get(p.c)<=fim)).length;
+  return {ini,fim,ativos,ponto:L.length,dem:dem.size,adm:adm.size,demSet:dem,semF,rot:ativos?dem.size/ativos:0}}
 async function pmLoadFolhas(){
   try{const r=await pmSb.from('rh_folhas_competencias').select('competencia,arquivo,dados_gz').order('ordem');if(r.error)throw r.error;
     pmFolha=new Map();
     for(const x of r.data||[]){const m=String(x.competencia).match(/^(\d{1,2})\/(\d{2,4})-(\d+)/);if(!m||+m[3]!==1)continue;const y=+m[2]<100?2000+(+m[2]):+m[2],comp=y+'-'+String(+m[1]).padStart(2,'0');
       const d=await PM.gunz(x.dados_gz),mp=new Map(),cat=d.cat||{},dc=Object.keys(cat).filter(k=>cat[k][1]==='Desconto'&&(['1354','1356','1357'].includes(k)||PM_DSC_RE.test(pmNorm(cat[k][0]))));
-      Object.entries(d.f||{}).forEach(([mat,e])=>{const rb=e[11]||{};let dsc=0;const dl=[];dc.forEach(k=>{if(rb[k]){dsc+=+rb[k];dl.push(cat[k][0]+' '+pmR2(rb[k]))}});mp.set(PM.code(mat),{sal:+e[10]||0,nome:e[0]||'',sit:e[2]||'',cargo:e[5]||'',lot:e[4]||e[3]||'',adm:e[6]||'',desl:e[7]||'',dsc,dl})});
+      Object.entries(d.f||{}).forEach(([mat,e])=>{const rb=e[11]||{};let dsc=0,dscB=0;const dl=[];dc.forEach(k=>{if(rb[k]){dsc+=+rb[k];if(PM_DSCB_RE.test(pmNorm(cat[k][0])))dscB+=+rb[k];dl.push(cat[k][0]+' '+pmR2(rb[k]))}});mp.set(PM.code(mat),{sal:+e[10]||0,nome:e[0]||'',sit:e[2]||'',cargo:e[5]||'',lot:e[4]||e[3]||'',adm:e[6]||'',desl:e[7]||'',dsc,dscB,dl})});
       pmFolha.set(comp,mp);pmFolhaInfo.set(comp,{arquivo:x.arquivo,n:[...mp.values()].filter(v=>v.sal>0).length})}
   }catch(e){pmFolha=null;console.warn('[Ponto mensal] folhas:',e.message||e);pmAlert('Sem acesso às folhas (Central de Auditoria RH): os valores em R$ ficam zerados. '+pmEsc(e.message||''),'red')}
 }
@@ -213,7 +225,7 @@ function pmEnrich(L,comp){
   const med=a=>{if(!a||!a.length)return 0;const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2},gm=med(all);
   L.forEach(p=>{if(!(p.sal>0)){const c=med(byC.get(p.cg));p.sal=c||gm;p.est=c?2:3}
     const vh=p.sal/220;p.vh=vh;p.fR=p.fM/60*vh;p.fbR=p.fbM/60*vh;p.aR=p.aM/60*vh;p.tR=p.tM/60*vh;p.xR=p.xD*p.sal/30;p.perd=p.fM+p.fbM+p.aM+p.tM;p.perdR=p.fR+p.fbR+p.aR+p.tR;p.sdR=(p.sd||0)*vh;p.saR=(p.sa||0)*vh;p.comp=comp;
-    const ff=own&&own.get(p.c);p.folhaOk=!!own;p.dsc=ff?ff.dsc||0:0;p.dl=ff?ff.dl:[];
+    const ff=own&&own.get(p.c);p.folhaOk=!!own;p.dsc=ff?ff.dsc||0:0;p.dscB=ff?ff.dscB||0:0;p.dscF=p.dsc-p.dscB;p.fOk=own?1:0;p.dl=ff?ff.dl:[];
     /* só negativo (início ≤ 0 e fim < 0), negativo aumentou e nenhum desconto de falta/atraso/DSR/banco na folha do mês */
     const cresc=p.sa!=null&&p.sd!=null&&p.sa<=0.005&&p.sd<-0.005&&p.sd<p.sa-0.01;
     p.nsd=cresc&&own&&!(p.dsc>0.005)?+(p.sa-p.sd).toFixed(2):0;p.nsdR=p.nsd*vh;p.nsdSF=cresc&&!own?1:0;p.negM=p.sd!=null&&p.sd<-0.005?1:0;p.bcM=p.sd!=null?1:0});
@@ -286,7 +298,7 @@ function pmAgAp(o,p,comp){const lb=MESN[+comp.slice(5,7)-1];
   if(pmFolha&&pmFolha.has(comp)&&p.est!==0)o.ffL.push(lb);
   if(!o.nsdL)o.nsdL=[];if(p.nsd>0)o.nsdL.push(lb+': '+pmHH(p.sa)+' → '+pmHH(p.sd))}
 const PM_AP={atestReinc:3,sfPct:.7,atrasoDias:5,bancoNeg:-20,bancoPos:40,ajuste:.05,absX:2};
-const PM_SUM=['prev','nd','fD','fM','fbD','fbM','aD','aM','tD','tP','tM','tE','xD','feD','perd','fR','fbR','aR','tR','xR','perdR','dsc','nsd','nsdR','nsdSF','negM','bcM'];
+const PM_SUM=['prev','nd','fD','fM','fbD','fbM','aD','aM','tD','tP','tM','tE','xD','feD','perd','fR','fbR','aR','tR','xR','perdR','dsc','dscB','dscF','fOk','nsd','nsdR','nsdSF','negM','bcM'];
 function pmAgg(lists){/* lists = [[comp, pessoas]] em ordem */
   const M=new Map();
   lists.forEach(([comp,L])=>L.forEach(p=>{const k=p.c||p.n;let o=M.get(k);
@@ -314,6 +326,10 @@ function pmTot(ppl){
     const bi=p.sa,bf=p.sd;if(bf!=null)T.banco.com++;
     if(bi!=null&&bi<0){T.banco.ini.neg.p++;T.banco.ini.neg.h+=bi;T.banco.ini.neg.R+=bi*p.vh}if(bi!=null&&bi>0){T.banco.ini.pos.p++;T.banco.ini.pos.h+=bi;T.banco.ini.pos.R+=bi*p.vh}
     if(bf!=null&&bf<0){T.banco.fim.neg.p++;T.banco.fim.neg.h+=bf;T.banco.fim.neg.R+=bf*p.vh}if(bf!=null&&bf>0){T.banco.fim.pos.p++;T.banco.fim.pos.h+=bf;T.banco.fim.pos.R+=bf*p.vh}});
+  /* banco negativo × folha: descontado e não descontado (folha dos meses da visão) */
+  T.bf={dB:0,dBp:0,dF:0,dFp:0,negP:0,comP:0,comR:0,semP:0,semH:0,semR:0,sf:0};
+  ppl.forEach(p=>{const b=T.bf;if(p.dscB>0.005){b.dB+=p.dscB;b.dBp++}if(p.dscF>0.005){b.dF+=p.dscF;b.dFp++}
+    if(p.sdF!=null&&p.sdF<-0.005){b.negP++;if(!(p.fOk>=(p.meses?p.meses.length:1)))b.sf++;else if(p.dsc>0.005){b.comP++;b.comR+=p.dsc}else{b.semP++;b.semH+=-p.sdF;b.semR+=-(p.sdFR||0)}}});
   T.nsd={p:0,h:0,R:0,sf:0};ppl.forEach(p=>{if(p.nsd>0){T.nsd.p++;T.nsd.h+=p.nsd;T.nsd.R+=p.nsdR}if(p.nsdSF)T.nsd.sf++});
   T.abs=T.prev?T.perd/T.prev:0;return T;
 }
@@ -363,6 +379,7 @@ async function pmRender(){
   const T=pmTot(ppl);
   const label=pmView==='ano'?'Acumulado '+rows[0].rotulo.slice(0,3)+'–'+rows[rows.length-1].rotulo+' ('+rows.length+' mes'+(rows.length>1?'es':'')+')':rows[0].rotulo+' · '+pmBR(rows[0].periodo_ini)+' a '+pmBR(rows[0].periodo_fim);
   const per=pmView==='ano'?'acumulado de '+rows.length+' mês(es) · ponto '+pmBR(rows[0].periodo_ini)+' a '+pmBR(rows[rows.length-1].periodo_fim):'período '+pmBR(rows[0].periodo_ini)+' a '+pmBR(rows[0].periodo_fim);
+  L.forEach(r=>{month.get(r.competencia).T.q=pmQuadroDe([r])});T.q=pmQuadroDe(rows);
   pmV={rows,ppl,T,label,per,month,L,P,q,fim:rows[rows.length-1].periodo_fim,ini:rows[0].periodo_ini};
   pmEl('pmBase').textContent=label+(q?' · filtro: '+q:'')+' · '+pmN(ppl.length)+' colaboradores';
   pmV.ap=pmApont();const na=pmV.ap.filter(a=>a.g==='alta').length;pmEl('pmApN').textContent=pmV.ap.length?String(pmV.ap.length):'';pmEl('pmApN').style.background=na?'#ff526b':'#f3ad38';
@@ -400,7 +417,7 @@ const PCOLS={
   atest:[C('Atestados',p=>p.tE,'d'),C('Dias',p=>p.tD,'d'),C('Atest. de horas',p=>p.tP,'d'),C('Horas',p=>p.tM,'h'),C('Valor',p=>p.tR,'r'),C('Meses',p=>p.meses.length,'n',false)],
   afast:[C('Tipo',p=>AFN[p.xT]||'','t',false),C('Dias afastado',p=>p.xD,'d'),C('Valor (sal÷30×dias)',p=>p.xR,'r'),C('Meses',p=>p.meses.length,'n',false)],
   nsd:[C('Banco início',p=>p.saI,'hh'),C('Banco fim',p=>p.sdF,'hh'),C('Negativo aumentou',p=>-p.nsd,'hh'),C('Valor',p=>p.nsdR,'r'),C('Desconto na folha',p=>p.dsc,'r'),C('Meses c/ negativo',p=>p.negM+'/'+p.bcM,'t',false),C('Quando',p=>(p.nsdL||[]).join(' · '),'t',false)],
-  banco:[C('Saldo início',p=>p.saI,'hh'),C('Saldo fim',p=>p.sdF,'hh'),C('Variação',p=>(p.sdF??0)-(p.saI??0),'hh'),C('Fim em R$',p=>p.sdFR,'r'),C('Valor-hora',p=>p.vh,'r2',false)]};
+  banco:[C('Saldo início',p=>p.saI,'hh'),C('Saldo fim',p=>p.sdF,'hh'),C('Variação',p=>(p.sdF??0)-(p.saI??0),'hh'),C('Fim em R$',p=>p.sdFR,'r'),C('Desconto na folha',p=>p.dsc,'r'),C('Valor-hora',p=>p.vh,'r2',false)]};
 PCOLS.pessoas=[C('Faltas (dias)',p=>p.fD+p.fbD,'d'),C('Atrasos',p=>p.aM,'h'),C('Atestados',p=>p.tE,'d'),C('Atest. dias',p=>p.tD,'d'),C('Afast. dias',p=>p.xD,'d'),C('Férias dias',p=>p.feD,'d'),C('R$ perdido',p=>p.perdR,'r'),C('R$ afastado',p=>p.xR,'r'),C('Absent.',p=>p.prev?p.perd/p.prev:0,'p',false),C('Banco fim',p=>p.sdF,'hh',false),C('Banco R$',p=>p.sdFR,'r')];
 /* colunas de grupo (mês, loja, regional) a partir do total T */
 const GCOLS={
@@ -424,6 +441,11 @@ function pmCardDefs(m){const T=pmV.T,q=T.pessoas||1,fimL='posição de '+pmBR(pm
   const pos={k:'pos',c:'#18b982',t:'Banco de horas positivo',v:pmR(T.banco.fim.pos.R),fv:T=>T.banco.fim.pos.R,ini:T=>T.banco.ini.pos.R,kv:[['Horas',pmHH(T.banco.fim.pos.h)],['Pessoas',pmN(T.banco.fim.pos.p)],['Início',pmR(T.banco.ini.pos.R)]],p:'empresa deve aos funcionários (hora normal) · '+fimL,foot:fimL};
   const nsd={k:'nsd',c:'#ff526b',t:'Negativo cresceu e nada foi descontado',v:pmR(T.nsd.R),fv:T=>T.nsd.R,kv:[['Pessoas',pmN(T.nsd.p)],['Horas a mais',pmH(T.nsd.h*60)],['Sem folha p/ conferir',pmN(T.nsd.sf),T.nsd.sf?'#f3ad38':'']],p:'só saldo negativo no mês (início ≤ 0 e fim < 0), o negativo aumentou e a folha não descontou falta/atraso/DSR/banco',foot:pmV.per+(T.nsd.sf?' · '+pmN(T.nsd.sf)+' pessoa(s) em mês sem folha importada':'')};
   const abs={k:'abs',c:'#18b982',t:'Absenteísmo',v:pmP(T.abs),fv:T=>T.abs,kv:[['Valor perdido',pmR(T.perdR)],['Horas perdidas',pmH(T.perd)],['Previstas',pmH(T.prev)]],p:'faltas + atrasos + atestados ÷ horas previstas'};
+  if(m==='quadro'){const Q=T.q||{ativos:0,dem:0,adm:0,ponto:0,rot:0,semF:0},B=T.bf;return [
+    {k:'ativos',c:'#3b82f6',t:'Ativos em '+pmBR(pmV.fim),v:pmN(Q.ativos),u:'colaboradores',fv:T=>T.q?T.q.ativos:0,lb:false,kv:[['No ponto',pmN(Q.ponto)],['Admitidos',pmN(Q.adm)],['Demitidos',pmN(Q.dem)]]},
+    {k:'dem',c:'#ff526b',t:'Demitidos no período',v:pmN(Q.dem),u:'pessoas',fv:T=>T.q?T.q.dem:0,kv:[['% do quadro',pmP(Q.rot)],['Admitidos',pmN(Q.adm)],['Saldo',(Q.adm-Q.dem>=0?'+':'−')+pmN(Math.abs(Q.adm-Q.dem))]]},
+    {k:'bfD',c:'#18b982',t:'Descontado na folha',v:pmR(B.dB+B.dF),fv:T=>T.bf.dB+T.bf.dF,lb:false,kv:[['Banco de horas',pmR(B.dB)+' · '+pmN(B.dBp)+'p'],['Faltas/atrasos',pmR(B.dF)+' · '+pmN(B.dFp)+'p'],['Negativos c/ desc.',pmN(B.comP)]]},
+    {k:'bfSem',c:'#ff526b',t:'Banco negativo não descontado',v:pmR(B.semR),fv:T=>T.bf.semR,kv:[['Pessoas',pmN(B.semP)],['Horas',pmHH(-B.semH)],['% dos negativos',pmP(B.negP?B.semP/B.negP:0)]]}]}
   if(m==='geral')return [fal,atr,ate,afa,neg,abs];
   if(m==='fa')return [{...fal,k:'faltaD',t:'Faltas para desconto (FALT)',v:pmN(T.falta.d),fv:T=>T.falta.d,kv:[['Valor',pmR(T.falta.R)],['Horas',pmH(T.falta.m)],['Pessoas',pmN(T.falta.p)]],p:'dias com verba FALT / FALT ADV no espelho'},
     {...fal,k:'faltaB',c:'#b3263c',t:'Faltas lançadas no banco',v:pmN(T.falta.b.d),fv:T=>T.falta.b.d,kv:[['Valor',pmR(T.falta.b.R)],['Horas',pmH(T.falta.b.m)],['Pessoas',pmN(T.falta.b.p)]],p:'dia inteiro sem batida debitado no banco de horas'},atr,
@@ -445,8 +467,10 @@ const PM_REGRA={
   afast:'Afastado = ao menos 1 dia com INSS (doença), ACIDENTE (acidente de trabalho) ou LIC MAT (licença-maternidade) no espelho. Valor = salário ÷ 30 × dias afastados (custo bruto do período; o INSS paga a partir do 16º dia).',
   banco:'Saldo do banco de horas impresso no espelho: início = SANT (saldo anterior) do primeiro mês da visão, fim = SDBH (saldo) do último mês. Valor = horas × salário ÷ 220 (hora normal; se pago como extra, +50%).',
   abs:'Absenteísmo = (faltas + faltas no banco + atrasos + atestados) ÷ horas previstas (HRPV) dos dias de trabalho; afastamento, férias, folga, repouso e feriado ficam fora.'};
+PM_REGRA.quadro='Ativos = colaboradores no espelho do último mês da visão, menos os desligados até o fim do período. Demitidos = data de desligamento entre o início e o fim do ponto (folha importada + lista de desligados do RH). Admitidos = data de admissão no período (folha importada). Lista abaixo = demitidos que aparecem no espelho.';
+PM_REGRA.bf='Descontado na folha = rubricas de desconto de banco de horas e de falta (1356), atraso (1354) e DSR (1357) da folha dos meses da visão. Não descontado = saldo negativo no fim (SDBH) de quem não teve nenhum desconto desses na folha; quem está em mês sem folha importada fica fora.';
 PM_REGRA.nsd='Por mês: saldo anterior (SANT) zero ou negativo, saldo final (SDBH) negativo e mais negativo que o inicial, e a folha do mesmo mês sem nenhuma rubrica de desconto de falta (1356), atraso (1354), DSR (1357) ou banco de horas. Horas = quanto o negativo aumentou; valor = horas × salário ÷ 220. No acumulado, soma dos meses em que isso aconteceu. Mês sem folha importada não entra (aparece como "sem folha p/ conferir").';
-const CARD_LIST={nsd:['nsd',p=>p.nsd>0,'nsd'],falta:['fa',p=>p.fD+p.fbD>0||p.fM>0,'falta'],faltaD:['fa',p=>p.fD>0||p.fM>0,'falta'],faltaB:['fa',p=>p.fbD>0,'falta'],atraso:['fa',p=>p.aD>0,'atraso'],atrasoP:['fa',p=>p.aD>0,'atraso'],
+const CARD_LIST={ativos:['geral',p=>!(pmV.T.q&&pmV.T.q.demSet.has(p.c)),'quadro'],dem:['geral',p=>pmV.T.q&&pmV.T.q.demSet.has(p.c),'quadro'],bfD:['banco',p=>p.dsc>0.005,'bf'],bfSem:['banco',p=>p.sdF<-0.005&&p.fOk>=p.meses.length&&!(p.dsc>0.005),'bf'],nsd:['nsd',p=>p.nsd>0,'nsd'],falta:['fa',p=>p.fD+p.fbD>0||p.fM>0,'falta'],faltaD:['fa',p=>p.fD>0||p.fM>0,'falta'],faltaB:['fa',p=>p.fbD>0,'falta'],atraso:['fa',p=>p.aD>0,'atraso'],atrasoP:['fa',p=>p.aD>0,'atraso'],
   atest:['atest',p=>p.tE>0,'atest'],atestP:['atest',p=>p.tE>0,'atest'],reinc:['atest',p=>p.tE>=3,'atest'],semAt:['geral',p=>!p.tE,'atest'],
   afast:['afast',p=>p.xD>0,'afast'],afastINSS:['afast',p=>p.xTs&&p.xTs.INSS,'afast'],afastACID:['afast',p=>p.xTs&&p.xTs.ACID,'afast'],afastMAT:['afast',p=>p.xTs&&p.xTs.MAT,'afast'],
   neg:['banco',p=>p.sdF<0,'banco'],pos:['banco',p=>p.sdF>0,'banco'],liq:['banco',p=>p.sdF!=null,'banco'],varNeg:['banco',p=>(p.saI<0)||(p.sdF<0),'banco'],abs:['geral',p=>p.perd>0,'abs']};
@@ -630,9 +654,10 @@ function pmRenderDir(){const V=pmV,T=V.T,ano=pmView==='ano';pmGroups();
   const tbl=(m,lim,h,nota)=>{const L=V.ppl.filter(PFILT[m]).sort((a,b)=>PSORT[m](b)-PSORT[m](a)||a.n.localeCompare(b.n));return '<div class="pm-box"><h3>'+h+'</h3><div class="pm-note">'+pmN(L.length)+' colaborador(es)'+(nota?' · '+nota:'')+' · clique no nome para o histórico mês a mês · lista completa no card ou no Excel</div><div style="max-height:460px;overflow:auto">'+pmPeopleTable(L,m,lim)+'</div></div>'};
   const B=pmCardDefs('banco'),G=pmCardDefs('geral');
   let h='<div class="pm-dhead"><div><h2>Relatório da Diretoria · '+pmEsc(V.label)+'</h2><p>'+pmEsc(V.per)+' · '+pmN(T.pessoas)+' colaboradores'+(V.q?' · filtro: '+pmEsc(V.q):'')+' · escolha <b>Mês</b> ou <b>Acumulado do ano</b> no alto da página · valores ao salário da folha (hora = salário ÷ 220)</p></div><div class="pm-dact"><button class="pm-btn primary" onclick="pmReport()">🖨 Relatório da Diretoria (2 folhas)</button><button class="pm-btn" onclick="pmReportDet()">Relatório detalhado (com nomes)</button><button class="pm-btn" onclick="pmExcel()">Excel</button></div></div>'+pmDirAvisos();
-  h+=pmDirSec('1','Visão geral','faltas, atrasos, atestados, afastados, banco negativo e absenteísmo · comparação com o mês anterior e com a média')+pmCards(G);
+  const Qd=pmCardDefs('quadro');
+  h+=pmDirSec('1','Visão geral','quadro, faltas, atrasos, atestados, afastados, banco negativo e absenteísmo')+pmCards([Qd[0],Qd[1]],2)+pmCards(G);
   if(V.ap.length)h+=pmApBox('⚑ Principais apontamentos de auditoria','os 4 mais graves · <a href="#" style="color:#9fc3ff" onclick="pmMenu(\'ap\');return false">ver todos ›</a>',V.ap,4);
-  h+=pmDirSec('2','Banco de horas','posição de '+pmBR(V.fim)+' · negativo = funcionário deve horas · positivo = empresa deve')+pmCards([B[0],B[1],B[2],B[4]],4);
+  h+=pmDirSec('2','Banco de horas','posição de '+pmBR(V.fim)+' · negativo = funcionário deve horas · positivo = empresa deve')+pmCards([B[0],B[1],B[2],B[4]],4)+pmCards([Qd[2],Qd[3]],2);
   h+='<div class="pm-box pm-dnsd"><h3>⚠ Só tinham saldo negativo, o negativo aumentou e nada foi descontado</h3><div class="pm-note">'+PM_REGRA.nsd+' Clique no card para ver quem compõe.</div>'+pmCards([B[3]],1).replace('class="pm-cards"','class="pm-cards pm-one"')+'</div>';
   h+='<div class="pm-grid2"><div class="pm-box"><h3>'+pmChart('banco')[0]+'</h3><div class="pm-note">'+pmChart('banco')[1]+'</div>'+pmChart('banco')[2]+'</div><div class="pm-box"><h3>Banco por regional</h3><div class="pm-note">posição de '+pmBR(V.fim)+' · soma = total</div>'+pmGTable(GCOLS.banco.slice(0,7),[...pmGR].sort((a,b)=>a.T.banco.fim.neg.R-b.T.banco.fim.neg.R),{k:'Total',T},(r,i)=>'pmGroupOpen(\'reg\','+pmGR.indexOf(r)+')','Regional')+'</div></div>';
   h+=pmDirSec('3','Faltas e atrasos',ano?'acumulado do ano':'mês '+pmEsc(V.rows[0].rotulo))+pmCards(pmCardDefs('fa'));
@@ -788,9 +813,15 @@ function pmReport(){
   const fP=V.ppl.filter(p=>p.fD+p.fbD>0||p.fM>0).length,fal=T.falta,fD=fal.d+fal.b.d,fR=fal.R+fal.b.R,fM=fal.m+fal.b.m,B=T.banco,liq=B.fim.neg.R+B.fim.pos.R,vn=B.fim.neg.h-B.ini.neg.h;
   const per=ano?'Acumulado '+V.rows[0].rotulo.slice(0,3)+' a '+V.rows[V.rows.length-1].rotulo+' ('+n+' meses)':V.rows[0].rotulo;
   const head=(pg)=>'<header><img src="'+logo+'" alt="Esposende"><div><h1>Relatório da Diretoria · Faltas, atrasos, atestados, afastados e banco de horas</h1><div class="s"><b>'+per+'</b> · ponto '+pmBR(V.ini)+' a '+fim+' · '+pmN(T.pessoas)+' colaboradores'+(V.q?' · filtro: '+pmEsc(V.q):'')+'</div></div><div class="r">Auditoria de RH · folha '+pg+' de 2<br>'+new Date().toLocaleString('pt-BR')+'</div></header>';
-  const aviso=semF.length?'<div class="av">⚠ Folha de '+semF.join(', ')+' ainda não importada: valores desse(s) mês(es) estimados pelo salário da folha mais próxima; "negativo sem desconto" não conferido.</div>':'';
+  const aviso=semF.length?'<div class="av">⚠ Folha de '+semF.join(', ')+' ainda não importada: valores desse(s) mês(es) estimados pelo salário da folha mais próxima; admitidos, descontos na folha e "negativo sem desconto" desse(s) mês(es) ainda não aparecem (demitidos vêm também da lista de desligados do RH).</div>':'';
   /* ---------- folha 1: visão geral ---------- */
-  let p1=head(1)+aviso+'<div class="sec">Visão geral</div><div class="ks k6">'
+  const Q=T.q,BF=T.bf;
+  let p1=head(1)+aviso+'<div class="sec">Quadro do período <small>'+pmBR(V.ini)+' a '+fim+'</small></div><div class="ks k4 kq">'
+   +card('#3b6fd8','Ativos em '+fim,pmN(Q.ativos),'colaboradores',[['No ponto',pmN(Q.ponto)],['Admitidos',pmN(Q.adm)],['Demitidos',pmN(Q.dem)]],cmp(T=>T.q?T.q.ativos:0,false))
+   +card('#1f8a57','Admitidos no período',pmN(Q.adm),'pessoas',[['% do quadro',pmP(Q.ativos?Q.adm/Q.ativos:0)],['Demitidos',pmN(Q.dem)],['Saldo',(Q.adm-Q.dem>=0?'+':'−')+pmN(Math.abs(Q.adm-Q.dem))]],cmp(T=>T.q?T.q.adm:0,false))
+   +card('#d64545','Demitidos no período',pmN(Q.dem),'pessoas',[['% do quadro',pmP(Q.rot)],['Admitidos',pmN(Q.adm)],['Ativos',pmN(Q.ativos)]],cmp(T=>T.q?T.q.dem:0))
+   +card('#6b7785','Colaboradores no ponto',pmN(T.pessoas),ano?'diferentes no ano':'no espelho',[['Afastados',pmN(T.afast.p)],['Férias',pmN(T.ferias.p)],['Com banco',pmN(T.banco.com)]],cmp(T=>T.pessoas,false))
+   +'</div><div class="sec">Visão geral</div><div class="ks k6">'
    +card('#1d3c6e','Absenteísmo',pmP(T.abs),'',[['Valor perdido',pmR(T.perdR)],['Horas perdidas',H(T.perd)],['Horas previstas',H(T.prev)]],cmp(T=>T.abs),'faltas + atrasos + atestados ÷ horas previstas')
    +card('#d64545','Faltas',pmN(fD),'dias',[['Valor',pmR(fR)],['Horas',H(fM)],['Pessoas',pmN(fP)+' · '+pmP(fP/q)]],cmp(T=>T.falta.d+T.falta.b.d),pmN(fal.d)+' para desconto · '+pmN(fal.b.d)+' lançados no banco')
    +card('#e08a1e','Atrasos e saídas antes',H(T.atraso.m),'',[['Valor',pmR(T.atraso.R)],['Dias',pmN(T.atraso.d)],['Pessoas',pmN(T.atraso.p)+' · '+pmP(T.atraso.p/q)]],cmp(T=>T.atraso.m),'média de '+pmN(T.atraso.d?T.atraso.m/T.atraso.d:0)+' min por ocorrência')
@@ -798,7 +829,7 @@ function pmReport(){
    +card('#7c5cd6','Afastados',pmN(T.afast.p),'pessoas',[['Valor',pmR(T.afast.R)],['Dias',pmN(T.afast.d)],['% do quadro',pmP(T.afast.p/q)]],cmp(T=>T.afast.p),'INSS '+pmN(T.afast.t.INSS.p)+' · acidente '+pmN(T.afast.t.ACID.p)+' · maternidade '+pmN(T.afast.t.MAT.p))
    +card('#b3263c','Banco negativo',pmR(-B.fim.neg.R),'',[['Horas',pmHH(B.fim.neg.h)],['Pessoas',pmN(B.fim.neg.p)],['% c/ banco',pmP(B.com?B.fim.neg.p/B.com:0)]],cmp(T=>-T.banco.fim.neg.R),'funcionários devem · posição de '+fim)
    +'</div><div class="g2"><div class="bx"><h3>Valor perdido por mês (R$)</h3><div class="sb">faltas + atrasos + atestados ao valor-hora da folha · rótulo = absenteísmo'+(ano?'':' · mês do relatório em destaque')+'</div>'
-   +pmRxBars([{n:'Faltas',c:'#d64545',f:T=>T.falta.R+T.falta.b.R},{n:'Atrasos',c:'#e08a1e',f:T=>T.atraso.R},{n:'Atestados',c:'#2a8fc9',f:T=>T.atest.R}],T=>pmP(T.abs),{money:true,H:235})+'</div>'
+   +pmRxBars([{n:'Faltas',c:'#d64545',f:T=>T.falta.R+T.falta.b.R},{n:'Atrasos',c:'#e08a1e',f:T=>T.atraso.R},{n:'Atestados',c:'#2a8fc9',f:T=>T.atest.R}],T=>pmP(T.abs),{money:true,H:150})+'</div>'
    +'<div class="bx"><h3>De onde vêm as horas perdidas</h3><div class="sb">'+per+' · total '+H(T.perd)+' · '+pmR(T.perdR)+'</div>'
    +pmRxDonut([{n:'Faltas',c:'#d64545',v:fM,x:H(fM)+' · '+pmR(fR)},{n:'Atrasos',c:'#e08a1e',v:T.atraso.m,x:H(T.atraso.m)+' · '+pmR(T.atraso.R)},{n:'Atestados',c:'#2a8fc9',v:T.atest.m,x:H(T.atest.m)+' · '+pmR(T.atest.R)}],pmP(T.abs),'absenteísmo')+'</div></div>';
   const top=V.ap.slice(0,4);
@@ -810,7 +841,12 @@ function pmReport(){
    +card('#1f8a57','Positivo',pmR(B.fim.pos.R),'',[['Horas',pmHH(B.fim.pos.h)],['Pessoas',pmN(B.fim.pos.p)],['Com +50%',pmR(B.fim.pos.R*1.5)]],cmp(T=>T.banco.fim.pos.R),'passivo se não compensar')
    +card('#3b6fd8','Saldo líquido',pmR(Math.abs(liq)),'',[['Horas',pmHH(B.fim.neg.h+B.fim.pos.h)],['A favor',liq>=0?'funcionários':'empresa'],['Com banco',pmN(B.com)]],cmp(T=>T.banco.fim.neg.R+T.banco.fim.pos.R),'positivo − negativo')
    +card('#d64545','Negativo cresceu sem desconto',pmR(T.nsd.R),'',[['Pessoas',pmN(T.nsd.p)+' · '+pmP(B.com?T.nsd.p/B.com:0)],['Horas a mais',pmN(T.nsd.h,0)+'h'],['Sem folha',pmN(T.nsd.sf)]],cmp(T=>T.nsd.R),'só negativo, aumentou e a folha não descontou')
-   +'</div><div class="g2"><div class="bx"><h3>Banco de horas no fim de cada mês (R$)</h3><div class="sb">vermelho = funcionários devem · verde = empresa deve</div>'+pmRxBars([{n:'Negativo',c:'#d64545',f:T=>T.banco.fim.neg.R},{n:'Positivo',c:'#1f8a57',f:T=>T.banco.fim.pos.R}],null,{money:true,grouped:true,H:205})+'</div>'
+   +'</div><div class="ks k4 kq" style="margin-top:7px">'
+   +card('#1f8a57','Descontado na folha',pmR(BF.dB+BF.dF),'',[['Banco de horas',pmR(BF.dB)],['Faltas/atrasos',pmR(BF.dF)],['Pessoas',pmN(new Set(V.ppl.filter(p=>p.dsc>0.005).map(p=>p.c)).size)]],cmp(T=>T.bf.dB+T.bf.dF,false))
+   +card('#1f8a57','Banco de horas descontado',pmR(BF.dB),'',[['Pessoas',pmN(BF.dBp)],['Média/pessoa',pmR(BF.dBp?BF.dB/BF.dBp:0)],['% dos negativos',pmP(B.fim.neg.p?BF.dBp/B.fim.neg.p:0)]],cmp(T=>T.bf.dB,false))
+   +card('#d64545','Negativo não descontado',pmR(BF.semR),'',[['Pessoas',pmN(BF.semP)],['Horas',pmHH(-BF.semH)],['% dos negativos',pmP(BF.negP?BF.semP/BF.negP:0)]],cmp(T=>T.bf.semR))
+   +card('#e08a1e','Negativo com algum desconto',pmN(BF.comP),'pessoas',[['Descontado',pmR(BF.comR)],['% dos negativos',pmP(BF.negP?BF.comP/BF.negP:0)],['Sem folha',pmN(BF.sf)]],cmp(T=>T.bf.comP,false))
+   +'</div><div class="g2"><div class="bx"><h3>Banco de horas no fim de cada mês (R$)</h3><div class="sb">vermelho = funcionários devem · verde = empresa deve</div>'+pmRxBars([{n:'Negativo',c:'#d64545',f:T=>T.banco.fim.neg.R},{n:'Positivo',c:'#1f8a57',f:T=>T.banco.fim.pos.R}],null,{money:true,grouped:true,H:150})+'</div>'
    +'<div class="bx"><h3>Atestados por colaborador</h3><div class="sb">quantos atestados cada pessoa entregou · % do quadro ('+pmN(T.pessoas)+')</div>'+pmRxHBars(dist.map((b,i)=>({k:lab[i]+(i===1?' atestado':i?' atestados':''),v:b.p,t:pmN(b.p)+' · '+pmP(b.p/q),s:i?pmN(b.ep)+' atest. · '+pmR(b.R):'',c:i>=3?'#d64545':i?'#2a8fc9':'#1f8a57'})))+'</div></div>'
    +'<div class="g2"><div class="bx"><h3>Afastados por tipo</h3><div class="sb">dias afastados no período · valor = salário ÷ 30 × dias</div>'+pmRxHBars(['INSS','ACID','MAT'].map(k=>({k:AFN[k],v:T.afast.t[k].d,t:pmN(T.afast.t[k].p)+' pess. · '+pmN(T.afast.t[k].d)+' dias',s:pmR(T.afast.t[k].R),c:{INSS:'#7c5cd6',ACID:'#d64545',MAT:'#1f8a57'}[k]})))+'</div>'
    +'<div class="bx"><h3>Valor perdido por regional</h3><div class="sb">faltas + atrasos + atestados · % = absenteísmo da regional</div>'+pmRxHBars([...pmGR].sort((a,b)=>b.T.perdR-a.T.perdR).slice(0,8).map(g=>({k:g.k,v:g.T.perdR,t:pmR(g.T.perdR),s:pmP(g.T.abs)+' · '+pmN(g.T.pessoas)+' colab.',c:g.T.abs>T.abs*1.15?'#d64545':'#3b6fd8'})))+'</div></div>'
@@ -818,7 +854,7 @@ function pmReport(){
   const css='@page{size:A4 landscape;margin:7mm}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{font:9.5px/1.3 Arial,Helvetica,sans-serif;color:#14202e;margin:0}.pg{height:195mm;overflow:hidden;break-after:page;page-break-after:always}.pg:last-child{break-after:auto;page-break-after:auto}'
    +'header{display:flex;align-items:center;gap:12px;border-bottom:2px solid #1d3c6e;padding-bottom:5px;margin-bottom:6px}header img{height:34px}h1{font-size:14px;margin:0;color:#1d3c6e}header .s{font-size:10px;color:#46576a;margin-top:2px}header .r{margin-left:auto;text-align:right;font-size:8.5px;color:#6b7785}'
    +'.av{background:#fff6e5;border:1px solid #f0c36d;color:#7a4b00;border-radius:6px;padding:4px 8px;margin:4px 0;font-size:9px}.sec{font-size:11.5px;font-weight:800;color:#1d3c6e;margin:8px 0 5px;text-transform:uppercase;letter-spacing:.3px}.sec small{font-weight:500;text-transform:none;color:#6b7785;letter-spacing:0;margin-left:6px;font-size:9px}'
-   +'.ks{display:grid;gap:7px}.k6{grid-template-columns:repeat(6,1fr)}.k4{grid-template-columns:repeat(4,1fr)}.k{border:1px solid #dfe5ee;border-top:4px solid var(--c);border-radius:8px;padding:7px 9px;background:#fff}.kt{font-size:8.5px;font-weight:800;text-transform:uppercase;color:#46576a;letter-spacing:.3px}.kb{font-size:22px;font-weight:800;color:var(--c);margin:2px 0 4px;white-space:nowrap}.kb small{font-size:9.5px;color:#6b7785;font-weight:600;margin-left:4px}'
+   +'.kq .kb{font-size:17px;margin:1px 0 3px}.kq .k{padding:5px 8px}.ks{display:grid;gap:7px}.k6{grid-template-columns:repeat(6,1fr)}.k4{grid-template-columns:repeat(4,1fr)}.k{border:1px solid #dfe5ee;border-top:4px solid var(--c);border-radius:8px;padding:7px 9px;background:#fff}.kt{font-size:8.5px;font-weight:800;text-transform:uppercase;color:#46576a;letter-spacing:.3px}.kb{font-size:22px;font-weight:800;color:var(--c);margin:2px 0 4px;white-space:nowrap}.kb small{font-size:9.5px;color:#6b7785;font-weight:600;margin-left:4px}'
    +'.kv{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;border-top:1px solid #eef1f5;padding-top:4px}.kv span{display:block;font-size:7.5px;color:#7a8696;text-transform:uppercase}.kv b{font-size:9px;white-space:nowrap}.kc{margin-top:5px;display:flex;flex-wrap:wrap;gap:3px}.kc span{font-size:8px;font-weight:700;border-radius:9px;padding:1px 6px}.cb{background:#fde8e8;color:#b3263c}.cg{background:#e3f5ec;color:#1f7a4d}.c0{background:#eef1f5;color:#5b6776}.kn{font-size:7.8px;color:#6b7785;margin-top:4px}'
    +'.g2{display:grid;grid-template-columns:1.45fr 1fr;gap:8px;margin-top:8px}.bx{border:1px solid #dfe5ee;border-radius:8px;padding:7px 10px;background:#fff}.bx h3{margin:0;font-size:10.5px;color:#14202e}.bx .sb{font-size:8.3px;color:#6b7785;margin:1px 0 3px}.lg{display:flex;gap:10px;font-size:8.5px;color:#46576a}.lg i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:3px;vertical-align:-1px}'
    +'.dn{display:flex;align-items:center;gap:12px}.dl{flex:1;display:grid;gap:7px}.dl div{display:grid;grid-template-columns:12px 1fr auto;gap:2px 6px;align-items:center}.dl i{width:10px;height:10px;border-radius:3px}.dl span{font-weight:700;font-size:10px}.dl b{font-size:13px}.dl em{grid-column:2/4;font-style:normal;font-size:8.5px;color:#6b7785}'
