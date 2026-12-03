@@ -880,7 +880,7 @@ async function openPortal(){
   // Central de Upload Universal como porta única (Base Mãe + vários módulos por arquivo).
   html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('upload-universal-patch.js?v=20261006-2',location.href).href+'"></scr'+'ipt>');
   // Comissões · Campanha Meias: módulo novo (CPF único no cargo maior, rateio de gerentes) — sistema-de-auditoria PR #58.
-  if(!perfilSemFolha())html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('meias-modulo-patch.js?v=20261104-1',location.href).href+'"></scr'+'ipt>');
+  if(!perfilSemFolha())html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('meias-modulo-patch.js?v=20261203-1',location.href).href+'"></scr'+'ipt>');
   // Casamento de Saci: conta oficial Saci na Rede (Direito + Esquerdo + Enviados 2026; Casados é histórico, fora da conta) — sistema-de-auditoria, pasta saci/.
   html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('saci-rede-patch.js?v=20261117-3',location.href).href+'"></scr'+'ipt>');
   // Auditoria de Compras: Relatório da Diretoria (economia mês a mês, fornecedores, PDF) + layout de celular — sistema-de-auditoria PR #59. Acrescenta ao módulo publicado, não troca.
