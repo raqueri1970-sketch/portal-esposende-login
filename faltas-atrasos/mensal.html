@@ -381,6 +381,7 @@ function pmCmpTags(fv,lowerBetter=true,iniFv=null){
   if(pmView==='ano'&&iniFv)return tag(iniFv(pmV.T),'vs início ('+pmBR(pmV.ini)+')');
   if(pmView==='ano'){const n=pmV.rows.length;return n?'<span class="pm-tag">média por mês: '+pmN(cur/n,cur/n<10?1:0)+'</span>':''}
   if(R.prev)h+=tag(fv(R.prev),'vs '+R.prevL);
+  if(R.others&&R.others.length)h+=tag(R.others.reduce((s,t)=>s+fv(t),0)/R.others.length,'vs média');
   return h||'<span class="pm-tag">sem mês anterior para comparar</span>';
 }
 function pmCard(o){return '<div class="pm-card" style="--c:'+o.c+'" onclick="pmCompos(\''+o.k+'\')"><h4>'+o.t+'</h4><div class="pm-num">'+o.v+(o.u?'<small>'+o.u+'</small>':'')+'</div>'+
@@ -763,7 +764,7 @@ function pmRx(){const V=pmV,R=pmRefs(),ano=pmView==='ano',n=V.rows.length;
     const t=(ref,l)=>{if(ref==null||!isFinite(ref))return;if(!ref&&!cur){out.push('<span class="c0">= '+l+'</span>');return}if(!ref){out.push('<span class="'+(lowerBetter?'cb':'cg')+'">novo · '+l+'</span>');return}
       const d=(cur-ref)/Math.abs(ref),bad=Math.abs(d)<0.005?null:(d>0)===lowerBetter;out.push('<span class="'+(bad==null?'c0':bad?'cb':'cg')+'">'+(d>0?'▲ +':d<0?'▼ −':'= ')+pmN(Math.abs(d)*100,1)+'% '+l+'</span>')};
     if(ano){const L=V.L.map(x=>fv(V.month.get(x.competencia).T));if(L.length<2)return '<span class="c0">1 mês no período</span>';const h=Math.floor(L.length/2),a=L.slice(0,h).reduce((s,x)=>s+x,0)/h,b=L.slice(-h).reduce((s,x)=>s+x,0)/h;if(!a&&!b)return '<span class="c0">sem ocorrência</span>';if(!a)return '<span class="'+(lowerBetter?'cb':'cg')+'">surgiu nos últimos '+h+' meses</span>';const d=(b-a)/Math.abs(a),bad=Math.abs(d)<0.005?null:(d>0)===lowerBetter;return '<span class="'+(bad==null?'c0':bad?'cb':'cg')+'">'+(d>0?'▲ +':d<0?'▼ −':'= ')+pmN(Math.abs(d)*100,1)+'% média dos últimos '+h+' × primeiros '+h+' meses</span>'}
-    if(R.prev)t(fv(R.prev),'vs '+R.prevL);return out.join('')||'<span class="c0">sem mês anterior</span>'};
+    if(R.prev)t(fv(R.prev),'vs '+R.prevL);if(R.others&&R.others.length)t(R.others.reduce((s,x)=>s+fv(x),0)/R.others.length,'vs média');return out.join('')||'<span class="c0">sem mês anterior</span>'};
   return {V,ano,n,cmp}}
 /* gráficos claros (SVG) */
 function pmRxBars(series,labelFn,o={}){const V=pmV,W=o.W||560,H=o.H||190,pl=44,pb=22,pt=16,MS=V.L,bw=(W-pl-6)/Math.max(MS.length,1);
