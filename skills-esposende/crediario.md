@@ -19,3 +19,6 @@ Conferente: responder primeiro com o resultado objetivo e depois, quando necess�
 Perguntas que esta skill deve reconhecer incluem: quanto vai descontar na próxima folha; quanto determinado funcionário tem para descontar; quantas parcelas faltam; quem está fora do cadastro; quanto a Diretoria precisa tratar por fora; quais desligados têm saldo; quem teve desconto divergente; projeção de novembro/dezembro ou qualquer competência; conferir um CPF ou nome; auditar o crediário.
 
 Integrações: usar rh-folha para cadastro/folha e situação funcional; cruzamentos para validações entre bases; auditor-mestre como orquestrador. Nunca transformar divergência em acusação. Distinguir fato confirmado, divergência, alerta e dado insuficiente.
+
+## ⚑ Apontamentos de auditoria (03/12/2026)
+Aba "⚑ Apontamentos" em `crediario/index.html` (`apontamentos()`, `telaAp()`, `modeloAp()`, `excelAp()`), gerada das pendências em aberto agrupadas por tipo + rescisões com perda; 3 principais no Painel, 1ª seção do relatório executivo, aba no Excel. Componente comum `rh-apontamentos.js`.

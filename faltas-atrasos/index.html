@@ -279,15 +279,16 @@ td{font-size:12px;padding:10px 12px;color:#d3dbe5;border-bottom:1px solid var(--
 <main class="fa-wrap">
   <div class="fa-head"><div><div class="fa-kicker">Auditoria de RH · Folha de pagamento</div><h1 class="fa-title">Faltas e Atrasos</h1>
     <div class="fa-period"><span class="fa-period-label">Período</span><span class="fa-period-value" id="faPeriod">Aguardando arquivos</span><span class="fa-period-state"><i class="fa-dot" id="faDot"></i><span id="faState">Buscando os últimos arquivos salvos… (quadro "Arquivos do período" no final da página)</span></span></div></div>
-    <div class="fa-actions"><a class="fa-btn" href="mensal.html?v=20261203-2" style="text-decoration:none" title="Faltas, atrasos, atestados e afastados mês a mês e acumulado do ano; carregar o espelho de cada mês">📅 Mês a mês e ano</a><button class="fa-btn primary" id="fa-board" disabled onclick="faBoard()">Relatório da Diretoria</button><select class="fa-input fa-rep" id="faRep" onchange="faRep(this)" aria-label="Outros relatórios"><option value="">Outros relatórios…</option><option value="cc-issues">PDF conta corrente · só divergências</option><option value="cc-all">PDF conta corrente · completa</option><option value="bank">PDF banco de horas</option><option value="mirror">PDF espelho de ponto</option><option value="xlsx">Excel completo</option></select><button class="fa-btn" onclick="fa$('faLoad').scrollIntoView({behavior:'smooth'})">Arquivos</button><button class="fa-btn" id="faProcessTop" onclick="faProcess()" disabled>Atualizar análise</button><span hidden><select id="faPrintScope"><option value="issues">issues</option><option value="all">all</option></select><button id="fa-print" disabled></button><button id="fa-export" disabled></button></span></div></div>
+    <div class="fa-actions"><a class="fa-btn" href="mensal.html?v=20261203-3" style="text-decoration:none" title="Faltas, atrasos, atestados e afastados mês a mês e acumulado do ano; carregar o espelho de cada mês">📅 Mês a mês e ano</a><button class="fa-btn primary" id="fa-board" disabled onclick="faBoard()">Relatório da Diretoria</button><select class="fa-input fa-rep" id="faRep" onchange="faRep(this)" aria-label="Outros relatórios"><option value="">Outros relatórios…</option><option value="cc-issues">PDF conta corrente · só divergências</option><option value="cc-all">PDF conta corrente · completa</option><option value="bank">PDF banco de horas</option><option value="mirror">PDF espelho de ponto</option><option value="xlsx">Excel completo</option></select><button class="fa-btn" onclick="fa$('faLoad').scrollIntoView({behavior:'smooth'})">Arquivos</button><button class="fa-btn" id="faProcessTop" onclick="faProcess()" disabled>Atualizar análise</button><span hidden><select id="faPrintScope"><option value="issues">issues</option><option value="all">all</option></select><button id="fa-print" disabled></button><button id="fa-export" disabled></button></span></div></div>
   <div class="fa-alert" id="faAlert"><span class="fa-alert-ico">!</span><div id="faAlertText"></div></div>
 
 
-  <div class="fa-tabs"><button class="fa-tab active" data-page="exec" onclick="faPage('exec')">Visão executiva</button><button class="fa-tab" data-page="resumo" onclick="faPage('resumo')">Resumo de atrasos</button><button class="fa-tab" data-page="atest" onclick="faPage('atest')">Atestados</button><button class="fa-tab" data-page="acao" onclick="faPage('acao')">Casos para ação <span class="fa-tab-n" id="faAcaoN"></span></button><button class="fa-tab" data-page="det" onclick="faPage(faLastDet||'overview')">Análises detalhadas</button></div>
+  <div class="fa-tabs"><button class="fa-tab active" data-page="exec" onclick="faPage('exec')">Visão executiva</button><button class="fa-tab" data-page="ap" onclick="faPage('ap')">⚑ Apontamentos <span class="rap-cont" id="faApN"></span></button><button class="fa-tab" data-page="resumo" onclick="faPage('resumo')">Resumo de atrasos</button><button class="fa-tab" data-page="atest" onclick="faPage('atest')">Atestados</button><button class="fa-tab" data-page="acao" onclick="faPage('acao')">Casos para ação <span class="fa-tab-n" id="faAcaoN"></span></button><button class="fa-tab" data-page="det" onclick="faPage(faLastDet||'overview')">Análises detalhadas</button></div>
   <div class="fa-subnav" id="faSubnav"><button data-sub="overview" onclick="faPage('overview')">Ponto e absenteísmo</button><button data-sub="indicators" onclick="faPage('indicators')">Indicadores por loja</button><button data-sub="detail" onclick="faPage('detail')">Conferência por funcionário</button><button data-sub="issues" onclick="faPage('issues')">Conta corrente da folha</button><button data-sub="mirror" onclick="faPage('mirror')">Espelho de ponto</button><button data-sub="bank" onclick="faPage('bank')">Banco de horas</button><button data-sub="files" onclick="faPage('files')">Regras e rubricas</button></div>
   <div class="fa-gsearch"><input id="faGQ" type="search" class="fa-input" placeholder="Buscar funcionário, matrícula, loja, regional, cargo…" autocomplete="off" oninput="faGSearch()" onfocus="faGSearch()" onkeydown="if(event.key==='Escape'){this.value='';faGSearch()}"><span id="faGCount"></span><div id="faGRes" class="fa-gres"></div></div>
 
   <section class="fa-page active" id="faExec"><div id="faExecBody"><div class="fa-empty">Buscando os últimos arquivos salvos…</div></div></section>
+  <section class="fa-page" id="faAp"><div id="faApBody"><div class="fa-empty">Carregue os arquivos para ver os apontamentos de auditoria.</div></div></section>
   <section class="fa-page" id="faDir"><div id="faDirBody"><div class="fa-empty">Carregue os arquivos para ver os cards da Diretoria.</div></div></section>
   <section class="fa-page" id="faResumo"><div id="faResumoBody"><div class="fa-empty">Carregue o cartão de ponto para ver o resumo dos atrasos.</div></div></section>
   <section class="fa-page" id="faAtest"><div id="faAtestBody"><div class="fa-empty">Carregue o espelho de ponto para ver os atestados.</div></div></section>
@@ -1461,7 +1462,8 @@ function faLoadScript(src){return new Promise((ok,ko)=>{const s=document.createE
 async function faLogoB64(){const r=await fetch('logo-esposende.jpg');const b=new Uint8Array(await r.arrayBuffer());let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode.apply(null,b.subarray(i,i+8192));return btoa(s)}
 function faCCRow(r){return {'Matrícula':r.code,'Funcionário':r.name,'CPF':faMaskCpf(r.cpf),'Loja':r.store,'Cargo':r.role,'Faltas (dias)':r.faltaDays,'Atrasos':r.atrasoCount,'Horas no ponto':+(r.minutes/60).toFixed(2),'Devido falta/atraso (h)':+(r.aDescFAH||0).toFixed(2),'Devido DSR (h)':+(r.aDescDsrH||0).toFixed(2),'Devido pelo ponto (h)':+(r.aDescH||0).toFixed(2),'Descontado falta/atraso (h)':+(r.descFAH||0).toFixed(2),'Descontado DSR (h)':+(r.descDsrH||0).toFixed(2),'Descontado (h)':+(r.descH||0).toFixed(2),'Diferença falta/atraso (h)':+(r.difFAH||0).toFixed(2),'Diferença DSR (h)':+(r.difDsrH||0).toFixed(2),'Diferença (h)':+(r.saldoH||0).toFixed(2),'Valor-hora':r.rate!=null?+r.rate.toFixed(2):null,'Devido pelo ponto (R$)':r.aDescV!=null?+r.aDescV.toFixed(2):null,'Descontado (R$)':+(r.descV||0).toFixed(2),'Diferença (R$)':r.saldoV!=null?+r.saldoV.toFixed(2):null,'Ação':(FA_ACAO[r.acao]||FA_ACAO.ok)[1],'Apontamento':r.apont||''}}
 function faMirrorXRow(r){return {'Matrícula':r.code,'Colaborador':r.name,'Lotação':r.lot,'Regional':r.regional,'Cargo':r.cargo,'Saldo anterior BH (h)':+(r.SANT||0).toFixed(2),'Crédito no período (h)':+r.CRED.toFixed(2),'Débito no período (h)':+r.DEBT.toFixed(2),'Folgas COMP BCO (h)':+r.compBco.toFixed(2),'Saldo final BH (h)':+(r.SDBH||0).toFixed(2),'Faltas descontadas FALT (h)':+r.FALT.toFixed(2),'Negativo gerado no período (h)':+r.negPer.toFixed(2),'Negativo de antes (h)':+r.negAnt.toFixed(2),'Débito fora do saldo (h)':+r.naoAplic.toFixed(2),'FALT sem folha (h)':+r.faltaSemFolha.toFixed(2),'Deixou de descontar (h)':+r.deixou.toFixed(2),'Valor-hora':+r.rate.toFixed(2),'Origem valor-hora':r.rateSrc,'Deixou de descontar (R$)':+r.deixouV.toFixed(2),'Saldo final BH (R$)':+((r.SDBH||0)*r.rate).toFixed(2),'Debitado a mais (h)':+r.exDebH.toFixed(2)}}
-function faSheets(){
+function faSheets(){const _ap=(()=>{try{return [{name:'Apontamentos',title:'Apontamentos de auditoria',rows:RHAp.excel(faApList(faModel))}]}catch(e){return []}})();return _ap.concat(faSheets0())}
+function faSheets0(){
   const m=faModel,T=m.totals,cc=faCCTotals(m.rows),flat=(r,g)=>r.flags.filter(f=>!g||f.group===g).map(f=>f.name+': '+f.text).join(' | ');
   const ccRows=m.rows.filter(r=>r.events.length||r.descH>FA_TOL_H||r.descV>0.01);
   return [
@@ -2280,13 +2282,17 @@ function faDrMov(S){const X=S.X,A=X.all,t=S.t,b0=faBRL0,sh=v=>(v<0?'−':'+')+fa
 function faDrFolha(S){const t=S.t,RA=S.RA,nao=RA.L.filter(x=>x.st==='nao').length;
   return {dest:[['Compensaram no banco de horas',t.soBanco],['Descontados na folha'+(t.parcial?' ('+t.parcial+' só em parte)':''),RA.D.length],['Nada descontado',nao]].concat(t.demO?[['Desligados (rescisão)',t.demO]]:[]),
     folha:[['Falta (rubrica 1356)',RA.Dall.filter(x=>x.descFAH>FA_TOL_H).length,t.descH,(t.descFaltaV||0)+(t.descAtrV||0)],['DSR (rubrica 1357)',RA.Dall.filter(x=>x.descDsrH>FA_TOL_H).length,t.descDsrH,t.descDsrV]],tot:[t.descN,t.descH+t.descDsrH,t.descV],ativ:[t.ativDescN,t.ativDescV],dem:[t.demN,t.demV]}}
+/* escolher mês ou ano: abre o Relatório da Diretoria do painel mensal (mesma visão ampla, qualquer mês ou o acumulado) */
+function faDrEscolha(m){const y=+(m.period&&m.period.end||new Date().toISOString()).slice(0,4),MN=['JAN','FEV','MAR','ABR','MAI','JUN','JUL','AGO','SET','OUT','NOV','DEZ'],hj=new Date(),lim=hj.getFullYear()>y?12:hj.getMonth()+1;
+  let o='<option value="">Este período (ponto atual)</option><option value="ano">Acumulado do ano '+y+'</option>';for(let i=lim;i>=1;i--)o+='<option value="'+y+'-'+String(i).padStart(2,'0')+'">'+MN[i-1]+'/'+y+'</option>';
+  return '<select class="fa-input" title="Relatório da Diretoria de outro mês ou do ano inteiro" onchange="if(this.value)location.href=\'mensal.html?v=20261203-3&menu=dir&comp=\'+this.value">'+o+'</select>'}
 function faDrParts(m){
   const S=faDrAll(m),X=S.X,D=S.D,M=S.M,t=S.t,prev=faDrHist(m,D),ini=faBR(m.period.start),fim=faBR(m.period.end),i5=ini.slice(0,5),f5=fim.slice(0,5),b0=faBRL0,pc=(a,b)=>b?faDec(a/b*100,1)+'%':'—';
   const pl=prev?'período '+faBR(prev.start).slice(0,5)+'–'+faBR(prev.end).slice(0,5):'',cmp=(c,p,gu)=>prev&&p!=null?faDrCmp(c,p,pl,gu):'';
   const card=(cls,title,n,small,v,hh,p,plb,note,base,on)=>'<div class="fa-xk fa-rk '+cls+'"'+(on?' onclick="'+on+'" title="Clique para ver as pessoas"':'')+'><div class="fa-rk-t">'+title+(on?'<span>›</span>':'')+'</div><div class="fa-rk-n">'+n+'<small>'+small+'</small></div><div class="fa-rk-m"><div><span>Valor</span><b>'+v+'</b></div><div><span>Horas</span><b>'+hh+'</b></div><div><span>'+plb+'</span><b>'+p+'</b></div></div>'+(note?'<div class="fa-rk-x">'+note+'</div>':'')+'<div class="fa-rk-b">'+base+'</div></div>';
   const na=(t,msg)=>'<div class="fa-panel fa-dr-na"><b>'+t+'</b><span>'+msg+'</span></div>',sec=(n,t,sub)=>'<div class="fa-dr-sec"><span>'+n+'</span><div><b>'+t+'</b><small>'+sub+'</small></div></div>';
   const av=[];if(!M)av.push('espelho de ponto');if(!m.sources.payrollAvailable)av.push('folha');
-  const head='<div class="fa-dr-head"><div><h2>Relatório da Diretoria</h2><p>Ponto '+ini+' a '+fim+(m.payrollPeriod?' · folha '+faEsc(m.payrollPeriod):'')+' · '+faInt(D.quadro||S.qp)+' colaboradores · valores pelo valor-hora da folha</p></div>'+'<div class="fa-dr-act">'+(av.length?'<div class="fa-rk-warn">⚠ Falta carregar: '+av.join(' e ')+'</div>':'')+'<button class="fa-btn primary" onclick="faDrPrint()">🖨 Imprimir / PDF</button></div></div>';
+  const head='<div class="fa-dr-head"><div><h2>Relatório da Diretoria</h2><p>Ponto '+ini+' a '+fim+(m.payrollPeriod?' · folha '+faEsc(m.payrollPeriod):'')+' · '+faInt(D.quadro||S.qp)+' colaboradores · valores pelo valor-hora da folha</p></div>'+'<div class="fa-dr-act">'+faDrEscolha(m)+(av.length?'<div class="fa-rk-warn">⚠ Falta carregar: '+av.join(' e ')+'</div>':'')+'<button class="fa-btn primary" onclick="faDrPrint()">🖨 Imprimir / PDF</button></div></div>';
   /* 1 · Banco de horas */
   let h=sec('1','Banco de horas','posição de '+fim+' · negativo = funcionário deve horas · positivo = empresa deve horas');
   if(M){const P=X.pos,N=X.neg,net=P.sdbhV-N.v,netH=P.sdbh-N.h,nb=X.cmp.banco,vr=(d,b)=>Math.abs(d)<0.005?'':'<span class="fa-dr-cmp '+(d>0?'bad':'ok')+'">'+(d>0?'▲ +':'▼ −')+faH(Math.abs(d))+(b>0.005?' ('+(d>0?'+':'−')+faDec(Math.abs(d)/b*100,1)+'%)':'')+' no mês</span>';
@@ -2364,6 +2370,7 @@ async function faDrPrint(){const m=faModel;if(!m){faToast('Carregue os arquivos 
   const sub=(m.payrollPeriod?'folha '+faEsc(m.payrollPeriod)+' · ':'')+'ponto '+i5+' a '+f5;
   /* 2 páginas: (1) banco de horas + atrasos e faltas · (2) atestados e afastados + posição por regional */
   const secs=[];const pg=(title,body)=>secs.push({n:+title[0],html:'<div class="fa-dr-ps"><h2 class="fa-dr-ph">'+title+'</h2>'+body+'</div>'});
+  try{const L=faApList(m);pg('0 · ⚑ Apontamentos de auditoria',L.length?RHAp.relatorio(L,{nomes:25}):'<p>Nenhum apontamento no período.</p>')}catch(e){console.warn('[Faltas] apontamentos:',e)}
   if(M){const P=X.pos,N=X.neg,net=P.sdbhV-N.v,nb=X.cmp.banco;
     pg('1 · Banco de horas · posição '+fim,'<section class="fa-rpk" style="grid-template-columns:repeat(3,minmax(0,1fr))">'
       +C('neg','Funcionários devem · negativo',faInt(N.n),'pessoas',b0(N.v),faH(N.h),pc(N.n,nb),'com banco','Saldo em '+f5)
@@ -2397,7 +2404,7 @@ async function faDrPrint(){const m=faModel;if(!m){faToast('Carregue os arquivos 
       +tab(['Regional','Quadro','Banco negativo','Banco positivo','Saldo líquido','Atrasaram ou faltaram','Descontado (ativos)','Demitidos (rescisão)','Negativos + negativos sem desconto','Afastados'],S.REG.map(o=>[faEsc(o.k),faInt(o.q),b0(o.negV),b0(o.posV),b0(Math.abs(o.posV-o.negV))+'<small>'+(o.posV>=o.negV?'a favor func.':'a favor empresa')+'</small>',cl(o.atrN,o.q),b0(o.descV),b0(o.demV)+'<small>'+faInt(o.demN)+'</small>',b0(o.pendV),cl(o.afN,o.q)]),
         ['Empresa',faInt(S.TOT.q),b0(S.TOT.negV),b0(S.TOT.posV),b0(Math.abs(S.TOT.posV-S.TOT.negV)),cl(S.TOT.atrN,S.TOT.q),b0(S.TOT.descV),b0(S.TOT.demV)+'<small>'+faInt(S.TOT.demN)+'</small>',b0(S.TOT.pendV),cl(S.TOT.afN,S.TOT.q)])+'</div>'
       +'<p class="fa-r-fine">Atraso = horas abaixo da carga do dia (débito no banco em dia sem observação + ATRA INJ) · falta = FALT · Negativos + negativos sem desconto = falta/atraso não descontado e, para quem já era negativo e piorou sem desconto, o mínimo entre o atraso do mês e o quanto o negativo aumentou · Afastados: base ATIVOS ou último dia útil do espelho.</p>')}
-  const pages=[[1,2],[3,4]].map(g=>secs.filter(x=>g.includes(x.n)).map(x=>x.html).join('')).filter(Boolean);
+  const pages=[[0],[1,2],[3,4]].map(g=>secs.filter(x=>g.includes(x.n)).map(x=>x.html).join('')).filter(Boolean);
   faDoPrint(pages.map((b,i)=>'<div class="fa-r fa-r-pres'+(i?' fa-r-page2':'')+'" style="zoom:.72">'+faRHead('Relatório da Diretoria · '+sub+(i?' · página 2 de '+pages.length:pages.length>1?' · página 1 de '+pages.length:''),m)+b+faRFoot()+'</div>').join(''),'Relatorio_Diretoria')}
 /* espelho do ponto do colaborador, com os dias de atestado e afastamento destacados */
 function faDrEspelho(code){faCompClose();if(!(faModel&&faModel.mirror&&faModel.mirror.rows.some(x=>x.code===code))){faToast('Colaborador sem espelho de ponto no período.');return}
@@ -2436,7 +2443,57 @@ if(!faRenderAll._dr){const _r=faRenderAll;faRenderAll=function(){const x=_r.appl
 <script>
 /* fa-v35: a aba Atestados abre o painel único (mensal.html, menu Atestados) — um só dash de atestados, mês a mês e ano, com R$ */
 function faAtestEmbed(){const el=document.getElementById('faAtestBody');if(!el)return;let comp='';try{const e=(typeof faModel!=='undefined'&&faModel&&faModel.period&&faModel.period.end)||'';if(/^\d{4}-\d{2}/.test(e))comp=e.slice(0,7)}catch(_){}
-  const src='mensal.html?embed=1&menu=atest&v=20261203-2'+(comp?'&comp='+comp:''),f=el.querySelector('iframe.fa-atest-frame');if(f&&f.dataset.src===src)return;
+  const src='mensal.html?embed=1&menu=atest&v=20261203-3'+(comp?'&comp='+comp:''),f=el.querySelector('iframe.fa-atest-frame');if(f&&f.dataset.src===src)return;
   el.innerHTML='<div style="display:flex;justify-content:flex-end;margin:0 0 6px"><a href="'+src.replace('embed=1&','')+'" target="_blank" rel="noopener" style="color:#9fc3ff;font-size:11px">abrir em tela cheia ↗</a></div><iframe class="fa-atest-frame" data-src="'+src+'" src="'+src+'" title="Atestados mês a mês e ano" style="width:100%;height:calc(100vh - 170px);min-height:760px;border:1px solid #1d2b40;border-radius:12px;background:#070b13"></iframe>'}
+</script>
+<script src="../rh-apontamentos.js?v=20261203-1"></script>
+<script>
+/* fa-v37: ⚑ Apontamentos de auditoria do período (catálogo FA_CHECKS × colaboradores), regra do Portal */
+const FA_AP_REC={sem_desconto:'Descontar na próxima folha a falta/atraso e o DSR da semana; se houver justificativa (atestado, abono do gestor), anexar e registrar.',
+  desc_menor:'Descontar a diferença na próxima folha (horas × valor-hora) ou registrar a justificativa do abono.',
+  desc_maior:'Estornar ao colaborador o valor descontado a mais na próxima folha; desconto sem base no ponto é indevido.',
+  desc_sem_ponto:'Pedir ao RH a origem do desconto (período anterior? lançamento manual?) e estornar se não houver ocorrência que o justifique.',
+  tolerancia:'Estornar o desconto das variações dentro da tolerância legal (CLT art. 58 § 1º: até 5 min por marcação, no máximo 10 min por dia).',
+  dsr_ausente:'Descontar o DSR da semana (e o feriado) das faltas injustificadas, ou registrar por que a falta foi abonada.',
+  dsr_maior:'Conferir a escala/folga antes de estornar; DSR acima do justificado sem escala que explique deve ser devolvido.',
+  dsr_menor:'Descontar o DSR que faltou para as semanas com falta injustificada.',
+  dsr_sem_falta:'Confirmar a política: atraso não tira DSR por lei; se não houver falta na semana, estornar o DSR.',
+  valor_hora:'Padronizar o valor-hora das rubricas de falta, atraso e DSR (salário ÷ jornada mensal) e acertar a diferença.',
+  falta_sem_1356:'Descontar a falta na rubrica 1356 (a folha já tirou o DSR, então a falta existe) ou estornar o DSR.',
+  afastado:'Não descontar falta de quem está afastado/férias/licença; estornar se descontado e corrigir o cartão.',
+  fora_base:'Conferir com o RH: desligado, transferido ou matrícula errada; corrigir o cadastro para o ponto e a folha baterem.',
+  nome_diverge:'Corrigir o cadastro (ponto × RH) para não descontar de outra pessoa.',
+  duplicado:'Excluir o lançamento repetido no ponto e conferir se o desconto não foi em dobro.',
+  consecutivas:'Exigir atestado ou justificativa; notificar formalmente o colaborador (abandono de emprego após 30 dias de ausência).',
+  reincidencia:'Aplicar medida disciplinar gradual e documentada (orientação → advertência escrita → suspensão).',
+  emenda:'Conversar com o gestor e acompanhar o padrão de faltas na segunda/sábado; aplicar medida disciplinar se injustificado.',
+  domingo_feriado:'Conferir a escala do feriado; falta em feriado sem escala de trabalho é lançamento indevido.'};
+function faApList(m){
+  if(!m||!m.rows||!window.RHAp)return [];
+  const rows=m.rows.filter(r=>!r.flags.some(f=>f.id==='demitido')),per='ponto '+faPeriodLabel(m),L=[];
+  FA_CHECKS.filter(c=>c.group!=='info').forEach(c=>{const rs=rows.filter(r=>r.flags.some(f=>f.id===c.id));if(!rs.length)return;
+    const val=r=>c.group==='desc'?Math.abs(r.saldoV||0):Math.abs(r.aDescV||0);
+    L.push({id:c.id,g:c.level==='bad'?'alta':'media',t:c.name,n:rs.length,u:'colaborador(es)',R:rs.reduce((s,r)=>s+val(r),0),
+      d:c.desc+' · '+per+(c.group==='desc'?' × folha '+(m.payrollPeriod||''):''),lei:c.law||'',rec:FA_AP_REC[c.id]||'Conferir caso a caso e registrar a tratativa.',
+      abrir:()=>faShow('ap:'+c.id),nomes:rs.map(r=>r.name+' ('+(r.code||'—')+' · '+r.store+')')})});
+  return RHAp.ordenar(L);
+}
+(function(){
+  const _c=faCompData;faCompData=function(k,m){if(!String(k).startsWith('ap:'))return _c(k,m);
+    const id=String(k).slice(3),c=FA_CHECKS.find(x=>x.id===id),a=faApList(m).find(x=>x.id===id);if(!c||!a)return null;
+    const rows=m.rows.filter(r=>!r.flags.some(f=>f.id==='demitido')&&r.flags.some(f=>f.id===id)),val=r=>c.group==='desc'?Math.abs(r.saldoV||0):Math.abs(r.aDescV||0);
+    return {title:'⚑ '+c.name+' = '+rows.length+' colaborador(es)',base:'Ponto '+faPeriodLabel(m)+(m.payrollPeriod?' · Folha '+m.payrollPeriod:''),
+      formula:faEsc(c.desc)+(c.law?'<br><b>Base:</b> '+faEsc(c.law):'')+'<br><b>Recomendação da auditoria:</b> '+faEsc(a.rec),
+      sections:[{title:'',cols:['Colaborador','O que foi encontrado','Devido pelo ponto','Descontado','Diferença','Impacto'],
+        rows:rows.map(r=>['<b>'+faEsc(r.name)+'</b><span class="fa-subline">'+faEsc(r.code||'—')+' · '+faEsc(r.store)+'</span>',faEsc(r.flags.filter(f=>f.id===id).map(f=>f.text).join(' · ')),faH(r.aDescH||0),faH(r.descH||0),faSaldoTxt(r.saldoH||0,faH),faBRL(val(r))]),
+        total:['Total: '+rows.length,'',faH(rows.reduce((s,r)=>s+(r.aDescH||0),0)),faH(rows.reduce((s,r)=>s+(r.descH||0),0)),faH(rows.reduce((s,r)=>s+(r.saldoH||0),0)),faBRL(rows.reduce((s,r)=>s+val(r),0))]}]}};
+  window.faApRender=function(){const m=typeof faModel!=='undefined'?faModel:null,L=faApList(m),r=RHAp.resumo(L),n=fa$('faApN');if(n){n.textContent=L.length||'';n.style.background=r.alta?'#ff526b':'#f3ad38'}
+    const el=fa$('faApBody');if(el&&m){el.innerHTML=RHAp.bloco(L,{titulo:'Apontamentos de auditoria · ponto '+faPeriodLabel(m),nota:'colaboradores demitidos (acerto na rescisão) ficam fora; impacto = diferença da conta corrente (desconto) ou valor das ocorrências (gestão). Clique para ver quem compõe. Achado é indício para apurar, não conclusão.'});RHAp.ligar(el,L)}
+    const ex=fa$('faExecBody');if(ex&&m&&L.length){let b=fa$('faApExec');if(!b){b=document.createElement('div');b.id='faApExec';ex.prepend(b)}b.innerHTML=RHAp.bloco(L,{lim:3,titulo:'Principais apontamentos de auditoria',nota:'os 3 mais graves do período — todos na aba ⚑ Apontamentos.'});RHAp.ligar(b,L)}};
+  const _r=faRenderAll;faRenderAll=function(){const x=_r.apply(this,arguments);try{faApRender()}catch(e){console.warn('[Faltas] apontamentos:',e)}return x};
+  const _p=faPage;faPage=function(name){if(name!=='ap')return _p.apply(this,arguments);
+    const bb=fa$('fa-board');if(bb)bb.classList.remove('fa-on');document.querySelectorAll('.fa-page').forEach(x=>x.classList.remove('active'));fa$('faAp').classList.add('active');
+    document.querySelectorAll('.fa-tab').forEach(x=>x.classList.toggle('active',x.dataset.page==='ap'));const sn=fa$('faSubnav');if(sn)sn.classList.remove('show');try{faApRender()}catch(e){console.warn(e)}};
+})();
 </script>
 </body></html>

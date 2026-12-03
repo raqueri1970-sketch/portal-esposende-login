@@ -146,6 +146,7 @@
   </div>
   <div class="tabs" id="abas">
     <button data-aba="painel" class="on">Painel</button>
+    <button data-aba="ap">⚑ Apontamentos <span class="rap-cont" id="nAp"></span></button>
     <button data-aba="pend">Erros e faltas graves <span id="nPend"></span></button>
     <button data-aba="dup">Duplicidades <span id="nDup"></span></button>
     <button data-aba="meses">Mês a mês</button>
@@ -163,6 +164,7 @@
   <section id="a-painel">
     <div class="card hero" id="hero"></div>
     <div class="card" id="conferente" style="margin-top:14px"></div>
+    <div id="apPainel"></div>
     <!-- conferência com a folha: só quando a folha da competência foi importada -->
     <div id="conferencia" style="margin-top:14px"><div class="grid kp4" id="kpis" style="margin-top:0"></div><div class="card" id="concil"></div></div>
     <div class="card aviso hidden" id="semFolha" style="margin-top:14px"></div>
@@ -176,6 +178,10 @@
   </section>
 
   <!-- PENDÊNCIAS -->
+  <section id="a-ap" class="hidden">
+    <div class="regra">Apontamentos de auditoria: o que o cruzamento achou, agrupado por tipo, com gravidade, quantas pessoas, impacto em R$, base e a recomendação. Clique no achado para ver quem compõe. Achado é indício para apurar, não conclusão.</div>
+    <div class="card"><div class="row" style="gap:8px;margin-bottom:10px"><button class="btn b-pri" onclick="relatorio('ap','pdf')">PDF</button><button class="btn" onclick="relatorio('ap','imprimir')">Imprimir</button><button class="btn" onclick="excelAp()">Planilha</button></div><div id="apLista"></div></div>
+  </section>
   <section id="a-pend" class="hidden">
     <div class="regra">Tudo o que o cruzamento achou de errado: desconto que não aconteceu ou veio errado, comprador fora do cadastro, afastado sem salário, CPF com nome de outra pessoa, arquivo incompleto, folha do mês não importada. Cada linha pode receber uma tratativa (fica gravado quem decidiu, quando e por quê).</div>
     <div class="card">
@@ -357,6 +363,7 @@
 <div class="toast" id="toast"></div>
 
 <script src="comum.js?v=20261030-foco"></script>
+<script src="../rh-apontamentos.js?v=20261203-1"></script>
 <script>
 // o Conferente de Crediário agora é do módulo: o script que o Portal injetava (conferente-crediario-ui.js) não roda mais aqui
 window.__conferenteCrediarioUI = window.__conferenteCrediario = true;
@@ -1203,7 +1210,7 @@ function irPara(aba) {
   document.querySelectorAll('#abas button').forEach(b => b.classList.toggle('on', b.dataset.aba === aba));
   document.querySelectorAll('section[id^="a-"]').forEach(s => s.classList.toggle('hidden', s.id !== 'a-' + aba));
   history.replaceState(null, '', '#' + aba);
-  if (R) ({painel: telaPainel, pend: telaPend, dup: telaDup, meses: telaMeses, func: telaFunc, ex: telaEx, fora: telaFora, fluxo: telaFluxo, dec: telaDec, rel: () => {}, arq: telaArquivos})[aba]();
+  if (R) ({painel: telaPainel, ap: telaAp, pend: telaPend, dup: telaDup, meses: telaMeses, func: telaFunc, ex: telaEx, fora: telaFora, fluxo: telaFluxo, dec: telaDec, rel: () => {}, arq: telaArquivos})[aba]();
 }
 $('abas').addEventListener('click', e => { const b = e.target.closest('button'); if (b) irPara(b.dataset.aba); });
 window.addEventListener('hashchange', () => { if (R) irPara(location.hash.replace('#', '')); });   // card "Ex-funcionários" do Portal abre #ex
@@ -1230,6 +1237,7 @@ async function recarregar() {
     const abertas = R.pend.filter(p => !encerrada(p) && p.cat !== 'duplicidade' && p.grav === 'alta').length;
     const dups = R.pend.filter(p => !encerrada(p) && p.cat === 'duplicidade').length;
     $('nPend').textContent = abertas ? `(${abertas})` : ''; $('nDup').textContent = dups ? `(${dups})` : '';
+    try { apontamentos(); } catch (e) { console.warn('[Crediário] apontamentos:', e); }
     const nEx = R.exs.filter(o => o.st !== 'quitado').length; $('nEx').textContent = nEx ? `(${nEx})` : '';
     $('nFora').textContent = R.foras.length ? `(${R.foras.length})` : '';
     const ult = D.arquivos.slice().sort((a, b) => b.importado_em.localeCompare(a.importado_em))[0];
@@ -1292,6 +1300,61 @@ function conjRH() {
   return {ambos: R.par.filter(p => vale(p) && p.rh && p.noCred), soCred: R.par.filter(p => vale(p) && !p.rh && p.noCred && !p.semRH),
     soRH: R.par.filter(p => vale(p) && p.rh && !p.noCred && quintoDiaUtil(p.comp) >= hojeISO()), semRHv: R.par.filter(p => p.semRH && p.noCred), dup: R.par.filter(p => p.rhArqs && p.rhArqs.length > 1)};
 }
+// ⚑ Apontamentos de auditoria (regra do Portal: todo painel de auditoria) — pendências abertas agrupadas por tipo + rescisões (conta corrente)
+let APD = null, AP = [];
+const AP_CAT = {
+  desconto: ['regra do crediário (compra de 21 a 20 desconta na folha do mês, verba 1260) · CLT art. 462 (só descontos autorizados)', 'Conferir parcela a parcela no extrato e acertar a verba 1260 na próxima folha ou no TRCT; desconto a mais deve ser devolvido.'],
+  duplicidade: ['CLT art. 462 (desconto em dobro é desconto indevido)', 'Estornar ao funcionário o valor descontado em dobro ou excluir a parcela/baixa repetida no Seta.'],
+  cadastro: ['cadastro do RH × crediário (benefício só do quadro ativo)', 'Conferir vínculo e situação com o RH; quem saiu deve ter o saldo cobrado na rescisão; comprador sem vínculo não pode ter crediário de funcionário.'],
+  integridade: ['integridade da base (arquivo, folha e baixas)', 'Completar ou corrigir a base (importar o arquivo/folha que falta) antes de concluir sobre o valor.']};
+const AP_TIPO = {
+  'Descontado e não baixado': 'Dinheiro descontado do funcionário sem baixa no Seta: pedir a lista "Diversos" do RH (verba 1260 por pessoa) e baixar as parcelas — senão o funcionário é cobrado duas vezes.',
+  'Baixado sem desconto': 'Parcela baixada no Seta sem desconto na folha: confirmar se foi paga por outro meio (comprovante); se não, é baixa indevida — cobrar e apurar quem baixou.',
+  'Baixa sem desconto (ex-funcionário)': 'Baixa de ex-funcionário sem desconto no TRCT: pedir comprovante de pagamento; sem comprovante, baixa indevida.',
+  'Comprador fora do cadastro': 'Compra no crediário de funcionário por quem não está no cadastro do RH: confirmar vínculo; terceiro não pode usar o crediário de funcionário — cobrar pelo crediário comum.',
+  'Compra depois do desligamento': 'Compra feita depois da saída: bloquear o CPF no crediário de funcionário na data da rescisão e cobrar o saldo.',
+  'Compra às vésperas do desligamento': 'Compra pouco antes da saída: conferir se o saldo foi descontado no TRCT (risco de perda).',
+  'Desconto em folha depois do desligamento': 'Desconto depois da saída: conferir se é o TRCT; se não, devolver ao ex-funcionário.',
+  'Desconto sem compra': 'Desconto na folha sem compra no crediário: pedir a origem ao RH (lista Diversos) e devolver se não houver compra.',
+  'Nome diferente no CPF': 'CPF com nome de outra pessoa: corrigir o cadastro (risco de cobrar a pessoa errada).',
+  'Afastado sem salário': 'Afastado (INSS) sem salário não tem folha para descontar: combinar boleto/cobrança direta e acompanhar o retorno.',
+  'Valor lançado errado no RH (centavos)': 'RH lançou o valor errado (ex.: 1,29 em vez de 129,00): corrigir o lançamento e descontar a diferença na próxima folha.',
+  'Possível erro de centavos no RH': 'Confirmar com o RH o valor lançado na verba 1260; se for erro de digitação, descontar a diferença.'};
+const AP_G = {alta: 'alta', media: 'media', baixa: 'atencao'};
+function apontamentos() {
+  const exRes = new Map(R.exs.map(o => [o.pe.cpf, resEx(o)])), L = [], por = new Map();
+  R.pend.filter(p => !encerrada(p) && !(TIPOS_NAO_DESC.has(p.tipo) && exRes.has(p.cpf))).forEach(p => { const k = p.tipo; (por.get(k) || por.set(k, []).get(k)).push(p); });
+  por.forEach((ps, tipo) => {
+    const cat = AP_CAT[ps[0].cat] || AP_CAT.integridade, gr = ps.some(p => p.grav === 'alta') ? 'alta' : ps.some(p => p.grav === 'media') ? 'media' : 'baixa';
+    const pes = new Set(ps.map(p => p.cpf || p.id)), R$ = ps.reduce((t, p) => t + Math.abs(p.valor || 0), 0), comps = [...new Set(ps.map(p => p.comp).filter(Boolean))].sort();
+    L.push({id: 'pt:' + tipo, g: AP_G[gr], t: tipo, n: ps.some(p => p.cpf) ? pes.size : ps.length, u: ps.some(p => p.cpf) ? 'pessoa(s)' : 'ocorrência(s)', R: R$,
+      d: `${qtd(ps.length)} pendência(s) aberta(s)${comps.length ? ' · folhas ' + comps.slice(0, 6).map(compBR).join(', ') + (comps.length > 6 ? '…' : '') : ''} · ex.: ${String(ps[0].txt || '').replace(/<[^>]+>/g, '').slice(0, 170)}`,
+      lei: cat[0], rec: AP_TIPO[tipo] || cat[1], abrir: () => drill('pt:' + tipo), nomes: [...new Map(ps.filter(p => p.nome).map(p => [p.cpf || p.id, p.nome + (p.loja ? ' (' + p.loja + ')' : '') + (p.valor ? ' ' + brl(Math.abs(p.valor)) : '')])).values()]});
+  });
+  const exL = (res, g, t, d, rec) => { const os = R.exs.filter(o => !decidido(o) && exRes.get(o.pe.cpf).res === res); if (!os.length) return;
+    L.push({id: 'ex:' + res, g, t, n: os.length, u: 'ex-funcionário(s)', R: os.reduce((s, o) => s + Math.abs(exRes.get(o.pe.cpf).valor || 0), 0), d, lei: 'rescisão: todo o saldo do crediário vence na saída (CLT art. 477, § 5º — compensação limitada a 1 salário)', rec,
+      abrir: () => { APD = lista(t, 'Apontamento de auditoria · conta corrente da rescisão', CAB_EX, ordEx(os), linhaEx, o => o.pe.cpf, [3, 4, 6]); drill('ap'); },
+      nomes: os.map(o => o.pe.nome + ' · saída ' + dataBR(o.d.saida) + ' · ' + brl(Math.abs(exRes.get(o.pe.cpf).valor || 0)))}); };
+  exL('perda', 'alta', 'Rescisão descontou menos que o saldo do crediário (perda)', 'conta corrente da rescisão confirmada com e sem jan/2026: o TRCT descontou menos do que o saldo devido', 'Cobrar o ex-funcionário (acordo/boleto) e registrar a decisão; corrigir o processo para o RH receber o saldo do crediário antes de fechar o TRCT.');
+  exL('conferir', 'media', 'Rescisão a conferir (conta corrente não fecha)', 'as duas contas (com e sem jan/2026) não confirmam perda nem ganho', 'Pedir ao RH o TRCT e a lista "Diversos" do mês da saída e decidir caso a caso na aba Decisões.');
+  exL('aguarda', 'atencao', 'Rescisão aguardando a folha do mês da saída', 'saldo em aberto e a folha/TRCT da rescisão ainda não foi importada', 'Importar a folha da rescisão ou informar o valor do TRCT (botão "Informar TRCT").');
+  AP = RHAp.ordenar(L); const r = RHAp.resumo(AP), c = $('nAp'); if (c) { c.textContent = AP.length || ''; c.style.background = r.alta ? '#ff526b' : '#f3ad38'; }
+  return AP;
+}
+function telaAp() {
+  apontamentos(); const r = RHAp.resumo(AP);
+  $('apLista').innerHTML = `<div class="small mut" style="margin-bottom:8px"><b>${qtd(r.n)}</b> achado(s) · <b>${qtd(r.alta)}</b> de gravidade alta · impacto estimado <b>${brl(r.R)}</b> (pode haver sobreposição) · pendências abertas de todas as folhas + conta corrente das rescisões; decisões e tratativas já registradas ficam fora.</div>` + RHAp.bloco(AP, {titulo: 'Achados (' + qtd(r.n) + ')', nota: 'clique em cada achado para ver quem compõe. Achado é indício para apurar, não conclusão.'});
+  RHAp.ligar($('apLista'), AP);
+}
+function modeloAp() {
+  apontamentos(); const G = {alta: 'Alta', media: 'Média', atencao: 'Atenção'}, r = RHAp.resumo(AP);
+  return {titulo: 'Apontamentos de auditoria - Desconto em Folha do Crediário', subtitulo: `Pendências abertas e rescisões · ${qtd(r.n)} achado(s) · gerado em ${dataBR(hojeISO())}`, marca: MARCA, paisagem: true, arquivo: `apontamentos_crediario_${hojeISO()}`,
+    resumo: [['Achados', qtd(r.n)], ['Gravidade alta', qtd(r.alta)], ['Impacto estimado', brl(r.R)], ['Impacto (alta)', brl(r.Ralta)]],
+    secoes: [{titulo: 'Apontamentos de auditoria', cab: ['Gravidade', 'Achado', 'Qtd.', 'Impacto', 'Por que', 'Recomendação'], direita: [2, 3], linhas: apLinhas()},
+      ...AP.filter(a => a.nomes && a.nomes.length).map(a => ({titulo: a.t, cab: ['Quem compõe'], linhas: a.nomes.slice(0, 60).map(n => [n])}))], assinaturas: ['Auditoria', 'Controladoria']};
+}
+const apLinhas = () => AP.map(a => [{alta: 'Alta', media: 'Média', atencao: 'Atenção'}[a.g], a.t, qtd(a.n) + ' ' + a.u, a.R ? V(a.R) : '-', a.d + (a.lei ? ' · Base: ' + a.lei : ''), a.rec]);
+function excelAp() { apontamentos(); const wb = XLSX.utils.book_new(), ws = XLSX.utils.json_to_sheet(RHAp.excel(AP)); XLSX.utils.book_append_sheet(wb, ws, 'Apontamentos'); XLSX.writeFile(wb, `apontamentos_crediario_${hojeISO()}.xlsx`); }
 function achados(comp = COMP) {
   // dk = lista que abre ao clicar no achado (o que compõe o número)
   const N = numeros(comp), c = N.c, out = [], a = (grav, txt, acao, dk = '') => out.push({grav, txt, acao, dk});
@@ -1345,6 +1408,7 @@ function observacaoGrafico() {
 const COR_GRAV = {alta: '#ef4444', media: '#f5b301', ok: '#22c55e', baixa: '#94a3b8'};
 function telaPainel() {
   telaConferente();
+  try { apontamentos(); $('apPainel').innerHTML = AP.length ? RHAp.bloco(AP, {lim: 3, titulo: 'Principais apontamentos de auditoria', nota: 'os 3 mais graves (todas as folhas e rescisões) — veja todos na aba ⚑ Apontamentos.'}) : ''; RHAp.ligar($('apPainel'), AP); } catch (e) { console.warn('[Crediário] apontamentos:', e); }
   const N = numeros(), c = N.c;
   const fechada = c.fech && c.fech.status === 'fechada';
   const corG = N.pctValor >= 99.5 ? '#22c55e' : N.pctValor >= 95 ? '#f5b301' : '#ef4444';
@@ -2209,6 +2273,7 @@ function drill(k) {
     ex_compra: () => ex('Compraram depois da saída', o => o.aposCompra.length), ex_quit: () => ex('Ex-funcionários quitados', o => o.st === 'quitado'),
     ex_verif: () => ex('Ex-funcionários a verificar (base incompleta)', o => o.st === 'verif'),
     ex_readm: () => lista('Readmitidos com crediário', 'Saíram e voltaram - tratados como ativos', ['Funcionário', 'CPF', 'Saída', 'Readmissão', 'Loja'], readmitidos(), p => [p.nome, cpfF(p.cpf), dataBR(p.desl.saida), dataBR(p.cad.admissao), p.cad.loja || ''], p => p.cpf, []),
+    ap: () => APD,
     fo_todos: () => fo('Fora do cadastro com crediário', () => true), fo_aberto: () => fo('Fora do cadastro com saldo em aberto', o => o.aberto > 0.009),
     fo_vencido: () => fo('Fora do cadastro com parcela vencida', o => o.vencido > 0.009), fo_lista: () => fo('Fora do cadastro na lista de desconto do RH', o => o.nLista)
   };
@@ -2940,6 +3005,7 @@ function modeloExecutivo(comp) {
     graficos: [{titulo: 'Devido x descontado por competência', tipo: 'colunas', series: ['Devido', 'Descontado'], itens: serie.map(x => ({rotulo: MESES[+x.comp.slice(5) - 1] + '/' + x.comp.slice(2, 4), a: x.devido, b: x.folha ? x.desc : 0}))},
       {titulo: 'Diferença por loja (a menos + a mais)', tipo: 'barras', itens: lojas.slice(0, 10).map(l => ({rotulo: l.loja, a: rd2(l.menos + l.mais)}))}],
     secoes: [
+      {titulo: 'Apontamentos de auditoria (todas as folhas e rescisões)', cab: ['Gravidade', 'Achado', 'Qtd.', 'Impacto', 'Por que', 'Recomendação'], direita: [2, 3], linhas: (apontamentos(), apLinhas())},
       {titulo: 'Como ler os números', cab: ['Observação'], linhas: observacaoGrafico().map(t => [t.replace(/<[^>]+>/g, '')])},
       {titulo: 'Principais achados e ação recomendada', cab: ['Gravidade', 'Achado', 'Ação recomendada'], linhas: achados(comp).map(x => [GR[x.grav], x.txt, x.acao])},
       {titulo: 'Situação dos funcionários', cab: ['Situação', 'Funcionários', '%', 'Valor'], direita: [1, 2, 3], linhas: sit},
@@ -2974,7 +3040,7 @@ function modeloArquivos() {
       linhas: as.map(a => [TIPO_NOME[tipoArq(a)], a.nome, (a.competencias || []).map(compBR).join(', '), qtd(a.linhas), a.total != null ? V(a.total) : '', a.rodape != null ? V(a.rodape) : '', dtBR(a.importado_em), quemCurto(a.importado_por)])},
       ...(R.calib ? [{titulo: 'Qual regra explica a folha', cab: ['Regra', 'Funcionário x mês que batem', '%'], direita: [1, 2], linhas: R.calib.map(c => [c.txt, `${c.ok}/${c.tot}`, pctTxt(c.pct * 100)])}] : [])]};
 }
-const MODELOS = {fora: () => modeloFora(R.foras), fluxo: () => modeloFluxo([...R.pessoas.values()].filter(p => p.parcelas.length).sort((a, b) => a.nome.localeCompare(b.nome))), ex: () => modeloEx(), func: () => modeloFuncionariosCompleto([...R.pessoas.values()].sort((a, b) => a.nome.localeCompare(b.nome))), exec: () => modeloExecutivo(COMP), comp: () => modeloCompetencia(COMP), pend: () => modeloPendencias(), dup: () => modeloDuplicidades(), loja: () => modeloLojas(COMP), rh: () => modeloRH(COMP)};
+const MODELOS = {ap: modeloAp, fora: () => modeloFora(R.foras), fluxo: () => modeloFluxo([...R.pessoas.values()].filter(p => p.parcelas.length).sort((a, b) => a.nome.localeCompare(b.nome))), ex: () => modeloEx(), func: () => modeloFuncionariosCompleto([...R.pessoas.values()].sort((a, b) => a.nome.localeCompare(b.nome))), exec: () => modeloExecutivo(COMP), comp: () => modeloCompetencia(COMP), pend: () => modeloPendencias(), dup: () => modeloDuplicidades(), loja: () => modeloLojas(COMP), rh: () => modeloRH(COMP)};
 // PDF / impressão de cada menu (o que está na tela, com os filtros)
 // Relatório de todos os funcionários: compras (parcelas) × descontos, mês a mês, com a situação de cada mês
 const ST_CURTO = {ok: 'OK', menos: 'A MENOS', nao: 'NÃO DESCONTOU', mais: 'A MAIS', semcompra: 'SEM COMPRA', verif: 'VERIFICAR', rh: 'SÓ NO RH', prev: 'PREVISTO'};

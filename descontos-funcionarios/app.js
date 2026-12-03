@@ -244,6 +244,7 @@ function calcular() {
   P.susp = P.pes.filter(p => p.nivel).sort((a, b) => b.pontos - a.pontos || b.desc - a.desc);
   P.suspVend = P.ven.filter(x => x.nivel).sort((a, b) => b.pontos - a.pontos || b.descTerc - a.descTerc);
   cardsCalc();
+  apontamentos();
 }
 function pontuar(p) {
   const m = [], s = p.s.sit, n = p.vendas.size, meses = Math.max(p.meses.size, 1), pm = p.pares / meses;
@@ -261,6 +262,68 @@ function pontuar(p) {
   if (p.desc >= 1000) { pt += 10; m.push(`Desconto acumulado alto: ${brl(p.desc)}`); }
   p.pontos = pt; p.motivos = m; p.nivel = pt >= 50 ? 'alto' : pt >= 30 ? 'medio' : pt > 0 ? 'baixo' : '';
 }
+
+// ---------------- apontamentos de auditoria (regra do Portal: todo painel de auditoria) ----------------
+let AP = [];
+function apontamentos() {
+  const C = A.B.col, d = A.B.dic, sd = (L, f) => soma(L, f), nomeP = p => p.nome + (p.s.f >= 0 && A.B.func[p.s.f] ? ' (' + A.B.func[p.s.f][0] + ')' : '');
+  const pes = P.pes.filter(p => p.vendas.size), L = [];
+  const add = (o, lista, nome) => { if (!lista.length) return; o.n = lista.length; o.nomes = lista.map(nome); L.push(o); };
+  let x = pes.filter(p => p.s.sit === 'TERC');
+  add({id: 'terc', g: 'alta', t: 'Desconto de funcionário concedido a quem não é funcionário', u: 'pessoas', R: sd(x, p => p.desc),
+    d: `${nf(sd(x, p => p.vendas.size))} compras de ${nf(x.length)} pessoas fora do cadastro de ativos receberam desconto de funcionário`,
+    lei: 'política de desconto a funcionário (benefício exclusivo do quadro ativo)', rec: 'Identificar quem liberou cada venda (vendedor/autorizador), cobrar a diferença quando couber e bloquear o desconto no PDV para CPF/nome fora do cadastro.',
+    abrir: () => abrirPessoas('⚑ Desconto a quem não é funcionário', x)}, x, nomeP);
+  x = pes.filter(p => p.s.sit === 'COLAB');
+  add({id: 'colab', g: 'alta', t: 'Vende nas lojas e não está no cadastro de funcionários ativos', u: 'pessoas', R: sd(x, p => p.desc),
+    d: 'aparece como vendedor nas vendas e recebeu desconto de funcionário, mas não consta na lista de ativos do RH', lei: 'CLT art. 41 (registro de empregado) e art. 3º (vínculo)',
+    rec: 'Confirmar o vínculo com o RH: empregado sem registro é passivo trabalhista; promotor/terceiro não tem direito ao desconto. Atualizar o cadastro de ativos.',
+    abrir: () => abrirPessoas('⚑ Fora do cadastro de ativos', x)}, x, nomeP);
+  x = pes.filter(p => p.antes);
+  const antesIdx = F.filter(i => A.cat[i] !== 'CAMP' && (A.flags[i] & 2));
+  add({id: 'antes', g: 'alta', t: 'Desconto de funcionário antes da data de admissão', u: 'pessoas', R: sd(antesIdx, i => C.desc[i]),
+    d: `${nf(antesIdx.length)} item(ns) comprados com desconto antes de a pessoa ser admitida`, lei: 'política de desconto a funcionário',
+    rec: 'Conferir a data de admissão no RH (pode ser readmissão/erro de cadastro); se correta, o desconto foi indevido — cobrar e apurar quem liberou.',
+    abrir: () => abrirLinhas('⚑ Desconto antes da admissão', antesIdx, {agrupar: true})}, x, nomeP);
+  x = P.ven.filter(v => v.terc.size >= 3);
+  add({id: 'vend', g: 'alta', t: 'Vendedores que concedem desconto de funcionário a 3 ou mais não funcionários', u: 'vendedores', R: sd(x, v => v.descTerc),
+    d: `${nf(sd(x, v => v.terc.size))} beneficiários fora do quadro atendidos por esses vendedores`, lei: 'política de desconto · controle interno do PDV',
+    rec: 'Entrevistar o vendedor e o gerente da loja; padrão repetido indica desconto a parentes/amigos ou combinação — aplicar medida disciplinar e revisar a liberação de desconto no PDV.',
+    abrir: () => abrirModal('⚑ Vendedores que concedem desconto a não funcionários', periodoTxt(), () => tabelaVend(x, 'm-apv'), [])}, x, v => v.nome + ' (' + v.terc.size + ' pessoas)');
+  x = pes.filter(p => p.nExc);
+  add({id: 'limite', g: 'media', t: `Desconto acima do limite de ${DF.LIMITE}% por item`, u: 'pessoas', R: sd(x, p => p.exc),
+    d: `${nf(sd(x, p => p.nExc))} item(ns) acima do limite (excesso já descontada a tolerância de R$ 0,50)`, lei: `política de desconto (limite ${DF.LIMITE}%)`,
+    rec: 'Cobrar o excesso ou obter a autorização formal de quem liberou; ajustar o teto de desconto no PDV.', abrir: () => abrirLinhas('⚑ Acima do limite', F.filter(i => A.excesso[i] > 0), {agrupar: true})}, x, nomeP);
+  x = pes.filter(p => p.pares >= 15 && p.pares / Math.max(p.meses.size, 1) >= 10);
+  add({id: 'revenda', g: 'media', t: 'Volume compatível com revenda (10+ pares por mês)', u: 'pessoas', R: sd(x, p => p.desc),
+    d: `${nf(sd(x, p => p.pares))} pares comprados com desconto por ${nf(x.length)} pessoa(s)`, lei: 'política de desconto (uso pessoal)',
+    rec: 'Verificar se as compras são para uso próprio; definir teto mensal de pares por funcionário no PDV.', abrir: () => abrirPessoas('⚑ Volume de possível revenda', x)}, x, p => nomeP(p) + ' · ' + nf(p.pares) + ' pares');
+  x = pes.filter(p => p.vendas.size >= 10 && p.auto.size / p.vendas.size >= 0.8);
+  add({id: 'auto', g: 'media', t: 'Funcionário registra a própria venda com desconto (sem segregação)', u: 'pessoas', R: sd(x, p => p.desc),
+    d: '80% ou mais das compras com desconto foram vendidas por ele mesmo', lei: 'controle interno: segregação de funções',
+    rec: 'Exigir que outro vendedor/gerente registre e libere a venda para funcionário; revisar as vendas mais altas.', abrir: () => abrirPessoas('⚑ Auto-venda constante', x)}, x, nomeP);
+  const semLib = F.filter(i => (A.cat[i] === 'FUNC_ACIMA' || A.cat[i] === 'TERC' || A.cat[i] === 'COLAB') && !d.aut[C.aut[i]]);
+  if (semLib.length) L.push({id: 'semlib', g: 'media', t: 'Desconto irregular sem registro de quem liberou', n: semLib.length, u: 'itens', R: sd(semLib, i => C.desc[i]),
+    d: 'item acima do limite ou para quem não é funcionário sem o autorizador preenchido', lei: 'controle interno: rastreabilidade da liberação',
+    rec: 'Tornar obrigatório o autorizador no PDV para todo desconto; cobrar da loja a identificação de quem liberou.', abrir: () => abrirLinhas('⚑ Desconto irregular sem liberação registrada', semLib, {agrupar: true}),
+    nomes: [...new Set(semLib.map(i => d.loja[C.loja[i]]))]});
+  x = pes.filter(p => p.maxMesmo >= 3);
+  add({id: 'mesmo', g: 'atencao', t: '3 ou mais unidades do mesmo produto numa única venda', u: 'pessoas', R: sd(x, p => p.desc), d: 'compra repetida do mesmo item com desconto de funcionário',
+    rec: 'Conferir se é para uso próprio; repetição frequente reforça indício de revenda.', abrir: () => abrirPessoas('⚑ Mesmo produto várias unidades', x)}, x, nomeP);
+  x = pes.filter(p => p.lojas.size >= 4);
+  add({id: 'lojas', g: 'atencao', t: 'Comprou com desconto em 4 ou mais lojas', u: 'pessoas', R: sd(x, p => p.desc), d: 'uso do desconto espalhado por várias lojas dificulta o controle',
+    rec: 'Confirmar se a pessoa circula entre lojas (folguista/regional); se não, verificar uso do nome por terceiros.', abrir: () => abrirPessoas('⚑ Desconto em 4+ lojas', x)}, x, nomeP);
+  AP = RHAp.ordenar(L);
+  const r = RHAp.resumo(AP), c = $('cAp'); if (c) { c.textContent = AP.length || ''; c.style.background = r.alta ? '#ff526b' : '#f3ad38'; }
+}
+function telaApontamentos(el) {
+  const r = RHAp.resumo(AP);
+  el.innerHTML = `<h2>⚑ Apontamentos de auditoria</h2><div class="df-aviso ${r.alta ? 'bad' : 'warn'}" style="margin-top:0"><b>${nf(r.n)}</b> achado(s) · <b>${nf(r.alta)}</b> de gravidade alta · impacto estimado <b>${brl0(r.R)}</b> (alta: ${brl0(r.Ralta)}) · ${esc(periodoTxt())} · ${esc(filtrosTxt())}. Clique em cada achado para ver quem compõe.</div>
+    <div class="df-acoes" style="margin:10px 0"><button class="btn pri" onclick="relatorioApontamentos()">🖨 Relatório dos apontamentos</button><button class="btn" onclick="baixarXLSX('apontamentos-descontos', RHAp.excel(AP))">⬇ Excel</button></div>
+    ${RHAp.bloco(AP, {titulo: 'Achados (' + nf(r.n) + ')', nota: 'clique em cada achado para ver quem compõe. Achado é indício para apurar, não conclusão.'})}`;
+  RHAp.ligar(el, AP);
+}
+function relatorioApontamentos() { imprimir('Apontamentos de auditoria — Descontos de Funcionários', subRel(), RHAp.relatorio(AP, {nomes: 30})); }
 
 // cards inteligentes — título diz o número, base com data, comparação e composição ao clicar
 function serieMensal(idx, val = i => A.B.col.desc[i]) { const m = new Map(); for (const i of idx) m.set(X.mes[i], (m.get(X.mes[i]) || 0) + val(i)); return m; }
@@ -411,7 +474,7 @@ function desenhar() {
   const el = $('conteudo');
   if (ABA === 'carregar') return telaCarregar(el);
   if (!A) { el.innerHTML = '<div class="card vazio">Ainda não há base na nuvem. Use <b>Carregar arquivos</b>.</div>'; return; }
-  ({painel: telaPainel, suspeitas: telaSuspeitas, pessoas: telaPessoas, vendedores: telaVendedores, lojas: telaLojas, lanc: telaLanc, relatorios: telaRelatorios})[ABA](el);
+  ({painel: telaPainel, apont: telaApontamentos, suspeitas: telaSuspeitas, pessoas: telaPessoas, vendedores: telaVendedores, lojas: telaLojas, lanc: telaLanc, relatorios: telaRelatorios})[ABA](el);
 }
 function cardHTML(k) {
   return `<button class="df-card ${k.cls}" data-card="${k.id}" title="Clique para ver a composição"><span class="abrir">Abrir ↗</span><div class="t">${esc(k.t)}</div><div class="n">${k.n}</div><div class="d">${esc(k.d)}</div>` +
@@ -442,9 +505,10 @@ function telaPainel(el) {
         <div class="df-leg">${grupos.map(g => `<span><i style="background:${g[1]}"></i>${g[0]}</span>`).join('')}</div></div>
       <div class="card"><h2 style="margin-top:0">Por regional (sem campanha)</h2>${rgs.map(([r, v]) => `<div class="df-hbar" data-reg="${esc(r)}"><span>${esc(r)}</span><div class="tr"><span style="width:${v.d / maxR * 100}%"></span></div><span class="nw">${brl0(v.d)}${v.t ? ` <span class="vbad">· ${brl0(v.t)} fora</span>` : ''}</span></div>`).join('')}</div>
     </div>
+    ${AP.length ? RHAp.bloco(AP, {lim: 3, titulo: 'Principais apontamentos de auditoria', nota: 'os 3 mais graves — veja todos na aba ⚑ Apontamentos.'}) : ''}
     <h2>Maiores suspeitas <button class="btn peq" onclick="abrirAba('suspeitas')">Ver todas</button></h2>
     <div class="card">${tabelaPessoas(top, 'painelSusp', true)}</div>`;
-  ligarCards(el);
+  ligarCards(el); RHAp.ligar(el, AP);
   el.querySelectorAll('[data-mes]').forEach(b => b.addEventListener('click', () => { const m = +b.dataset.mes; abrirLinhas('Descontos de ' + mesRot(m), F.filter(i => X.mes[i] === m), {agrupar: true}); }));
   el.querySelectorAll('[data-reg]').forEach(b => b.addEventListener('click', () => { $('fReg').value = b.dataset.reg; preencherLojas(); aplicar(); }));
   ligarTabela(el);
@@ -706,6 +770,7 @@ function relatorioExecutivo() {
   const vend = P.suspVend.slice(0, 25);
   imprimir('Relatório executivo — Descontos de Funcionários', subRel(),
     `<div class="cards">${cards}</div>
+     <h2>⚑ Apontamentos de auditoria</h2>${RHAp.relatorio(AP, {nomes: 15})}
      <div class="av">Regras: limite de ${DF.LIMITE}% por item com tolerância de R$ 0,50; Democrata com R$ 0,01 = brinde de carteira, desconsiderado (${nf(X.arred.nb)} itens); outros centavos sem percentual = arredondamento (${nf(X.arred.n)} itens); campanha Meias (Meia Hoahi + calçado) separada. Funcionário identificado pelo nome no cadastro de Funcionários Ativos, aceitando erro de digitação e nome abreviado.</div>
      <h2>Pessoas com risco alto (${nf(P.susp.filter(p => p.nivel === 'alto').length)})</h2>${tabelaRelPessoas(susp)}
      <h2>Vendedores que concedem desconto a quem não é funcionário</h2>${tabelaRelGen(colsVend, vend)}
@@ -744,7 +809,8 @@ function excelLojas() { excelGen('por-loja', colsLoja, P.lojas); }
 // ---------------- relatórios (aba) ----------------
 function telaRelatorios(el) {
   const R = [
-    ['Relatório executivo', 'Cards, pessoas com risco alto, vendedores e lojas.', 'relatorioExecutivo()', null],
+    ['⚑ Apontamentos de auditoria', 'Achados por gravidade, impacto em R$, base e recomendação, com quem compõe cada um.', 'relatorioApontamentos()', "baixarXLSX('apontamentos-descontos',RHAp.excel(AP))"],
+    ['Relatório executivo', 'Apontamentos, cards, pessoas com risco alto, vendedores e lojas.', 'relatorioExecutivo()', null],
     ['Todos os lançamentos (agrupado por pessoa)', 'Data, nº da venda, loja, quem recebeu, vendedor, produto, valores e liberação — subtotal por pessoa.', "relatorioLinhas('Lançamentos com desconto',F,{agrupar:true})", 'excelLancamentos()'],
     ['Todos os funcionários — totalizado', 'Cada funcionário que recebeu desconto, com compras, pares, valor e desconto.', "relatorioPessoas('Funcionários — descontos recebidos',P.pes.filter(p=>p.vendas.size&&(p.s.sit==='FUNC'||p.s.sit==='FUNC_PROV')))", "excelPessoas('funcionarios',P.pes.filter(p=>p.vendas.size&&(p.s.sit==='FUNC'||p.s.sit==='FUNC_PROV')))"],
     ['Clientes que são funcionários', 'Funcionários que aparecem como clientes, com e sem desconto.', 'abrirFuncCli()', null],

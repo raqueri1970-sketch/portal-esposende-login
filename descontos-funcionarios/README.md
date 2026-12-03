@@ -38,3 +38,6 @@ vendedor, nº da venda, loja, regional, produto), fichas por pessoa e por vended
 abas Suspeitas · Por pessoa · Por vendedor · Por loja/regional · Lançamentos · Relatórios · Carregar arquivos.
 Todos os relatórios (impressão/PDF com a logo e Excel) trazem **data, nº da venda**, loja, quem recebeu, vendedor,
 produto, valores, % e liberação, com subtotal por pessoa e total geral, respeitando período, pesquisa e filtros.
+
+## ⚑ Apontamentos de auditoria (03/12/2026)
+Aba "⚑ Apontamentos" (`apontamentos()`/`telaApontamentos()` em `app.js`): desconto de terceiros, desconto para colaborador, desconto antes da admissão, vendedor com ≥ 3 terceiros, acima do limite, revenda, autodesconto, sem liberação, vendedor = comprador e concentração por loja. 3 principais no Painel, 1ª seção do relatório executivo e dos Relatórios. Componente comum `../rh-apontamentos.js`.
