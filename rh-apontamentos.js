@@ -21,7 +21,9 @@
   var nf = function (v) { return Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: 0 }); };
   var brl0 = function (v) { return (v < -0.5 ? '−' : '') + 'R$ ' + nf(Math.abs(Math.round(v || 0))); };
   var CSS = '.rap-box{border:1px solid rgba(120,150,190,.28);border-radius:12px;padding:12px 14px;margin:12px 0;background:rgba(11,20,34,.55)}' +
-    '.rap-box h3{margin:0 0 3px;font-size:14px}.rap-box .rap-nota{font-size:11px;opacity:.75;margin-bottom:8px}' +
+    '.rap-box h3{margin:0 0 3px;font-size:14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}.rap-box>summary{list-style:none;cursor:pointer}.rap-box>summary::-webkit-details-marker{display:none}' +
+    '.rap-sum{font-size:11.5px;font-weight:600;opacity:.85}.rap-tog{margin-left:auto;font-size:11px;font-weight:700;color:#7fb2ff}.rap-tog::after{content:"▸ clique para ver"}.rap-box[open] .rap-tog::after{content:"▾ recolher"}.rap-box[open]>summary{margin-bottom:6px}' +
+    '.rap-box .rap-nota{font-size:11px;opacity:.75;margin-bottom:8px}' +
     '.rap-it{border:1px solid rgba(120,150,190,.25);border-left:4px solid var(--rap-g);border-radius:10px;padding:10px 13px;margin:7px 0;display:grid;grid-template-columns:84px 1fr 130px 140px;gap:12px;align-items:center;background:rgba(8,15,28,.35)}' +
     '.rap-it.rap-click{cursor:pointer}.rap-it.rap-click:hover{border-color:#4a76a8}' +
     '.rap-g{font-size:10px;font-weight:800;text-transform:uppercase;color:var(--rap-g)}.rap-it h4{margin:0 0 3px;font-size:13px}' +
@@ -49,9 +51,12 @@
   }
   function bloco(L, o) {
     o = o || {}; var r = resumo(L);
-    return '<div class="rap-box"><h3>⚑ ' + esc(o.titulo || 'Apontamentos de auditoria') + '</h3><div class="rap-nota">' +
+    /* sempre recolhível (pedido da Auditoria, 03/12/2026): fechado mostra o resumo; clicar abre os achados */
+    return '<details class="rap-box"' + (o.aberto ? ' open' : '') + '><summary><h3>⚑ ' + esc(o.titulo || 'Apontamentos de auditoria') +
+      (L.length ? ' <span class="rap-sum">' + nf(r.n) + ' achado(s)' + (r.alta ? ' · <b style="color:' + G.alta[1] + '">' + nf(r.alta) + ' alta</b>' : '') + ' · ' + brl0(r.R) + '</span>' : ' <span class="rap-sum">nenhum</span>') +
+      '<span class="rap-tog"></span></h3></summary><div class="rap-nota">' +
       (L.length ? nf(r.n) + ' achado(s) · ' + nf(r.alta) + ' de gravidade alta · impacto estimado ' + brl0(r.R) + ' (pode haver sobreposição entre achados) · ' : '') +
-      esc(o.nota || 'gerados a partir dos dados carregados; clique para ver quem compõe cada achado. Achado é indício para apurar, não conclusão.') + '</div>' + html(L, o) + '</div>';
+      esc(o.nota || 'gerados a partir dos dados carregados; clique para ver quem compõe cada achado. Achado é indício para apurar, não conclusão.') + '</div>' + html(L, o) + '</details>';
   }
   function ligar(el, L) {
     if (!el) return;

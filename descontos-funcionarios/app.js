@@ -320,7 +320,7 @@ function telaApontamentos(el) {
   const r = RHAp.resumo(AP);
   el.innerHTML = `<h2>⚑ Apontamentos de auditoria</h2><div class="df-aviso ${r.alta ? 'bad' : 'warn'}" style="margin-top:0"><b>${nf(r.n)}</b> achado(s) · <b>${nf(r.alta)}</b> de gravidade alta · impacto estimado <b>${brl0(r.R)}</b> (alta: ${brl0(r.Ralta)}) · ${esc(periodoTxt())} · ${esc(filtrosTxt())}. Clique em cada achado para ver quem compõe.</div>
     <div class="df-acoes" style="margin:10px 0"><button class="btn pri" onclick="relatorioApontamentos()">🖨 Relatório dos apontamentos</button><button class="btn" onclick="baixarXLSX('apontamentos-descontos', RHAp.excel(AP))">⬇ Excel</button></div>
-    ${RHAp.html(AP)}`;
+    ${RHAp.bloco(AP, {titulo: 'Achados (' + nf(r.n) + ')', nota: 'clique em cada achado para ver quem compõe. Achado é indício para apurar, não conclusão.'})}`;
   RHAp.ligar(el, AP);
 }
 function relatorioApontamentos() { imprimir('Apontamentos de auditoria — Descontos de Funcionários', subRel(), RHAp.relatorio(AP, {nomes: 30})); }

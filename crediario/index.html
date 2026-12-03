@@ -1343,7 +1343,7 @@ function apontamentos() {
 }
 function telaAp() {
   apontamentos(); const r = RHAp.resumo(AP);
-  $('apLista').innerHTML = `<div class="small mut" style="margin-bottom:8px"><b>${qtd(r.n)}</b> achado(s) · <b>${qtd(r.alta)}</b> de gravidade alta · impacto estimado <b>${brl(r.R)}</b> (pode haver sobreposição) · pendências abertas de todas as folhas + conta corrente das rescisões; decisões e tratativas já registradas ficam fora.</div>` + RHAp.html(AP);
+  $('apLista').innerHTML = `<div class="small mut" style="margin-bottom:8px"><b>${qtd(r.n)}</b> achado(s) · <b>${qtd(r.alta)}</b> de gravidade alta · impacto estimado <b>${brl(r.R)}</b> (pode haver sobreposição) · pendências abertas de todas as folhas + conta corrente das rescisões; decisões e tratativas já registradas ficam fora.</div>` + RHAp.bloco(AP, {titulo: 'Achados (' + qtd(r.n) + ')', nota: 'clique em cada achado para ver quem compõe. Achado é indício para apurar, não conclusão.'});
   RHAp.ligar($('apLista'), AP);
 }
 function modeloAp() {
