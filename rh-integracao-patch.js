@@ -10,7 +10,9 @@
   function instalar() {
     try {
       const doc = current.contentDocument;
-      if (!doc?.querySelector('#nav [data-page="pg-dashboard"]') || !doc.getElementById('pg-casos') ||
+      // O iframe pode expor o HTML antes de o script nativo definir a navegação.
+      if (!doc || doc.readyState === 'loading' || typeof doc.defaultView?.gotoPage !== 'function' ||
+          !doc.querySelector('#nav [data-page="pg-dashboard"]') || !doc.getElementById('pg-casos') ||
           doc.getElementById('rh-integrada-module')) return;
       const script = doc.createElement('script');
       script.type = 'module';

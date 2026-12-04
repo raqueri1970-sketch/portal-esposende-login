@@ -36,15 +36,11 @@
   // card: clona o card "Descontos de Funcionários" (mesmo modelo do card do Crediário) e troca título, capa e clique
   function limparIds(el){if(el.removeAttribute)el.removeAttribute('id');[].forEach.call(el.querySelectorAll('[id]'),function(x){x.removeAttribute('id')});}
   function acharCardModelo(d){
-    var folhas=[].filter.call(d.querySelectorAll('*'),function(el){return el.children.length===0&&/Descontos de Funcionários/i.test((el.textContent||'').trim())&&!el.closest('[data-cred-card],[data-adesp-card]')});
-    for(var i=0;i<folhas.length;i++){
-      var p=folhas[i];
-      for(var n=0;n<9&&p&&p!==d.body;n++,p=p.parentElement){
-        if(!p.querySelector)continue;
-        var r=p.getBoundingClientRect?p.getBoundingClientRect():{width:0,height:0};
-        var cls=String(p.className||'');
-        if((r.width>180&&r.height>120)||/card|mod|tile/i.test(cls)||p.onclick||p.tagName==='A')return {card:p,label:folhas[i]};
-      }
+    // Use apenas cartões da Visão Geral. O RH também tem esse nome no menu.
+    var labels=d.querySelectorAll('#pg-ov .oc .octtl');
+    for(var i=0;i<labels.length;i++){
+      var label=labels[i],card=label.closest('.oc');
+      if(/Descontos de Funcionários/i.test(label.textContent||'')&&!card.matches('[data-cred-card],[data-adesp-card]'))return {card:card,label:label};
     }
     return null;
   }
