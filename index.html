@@ -914,6 +914,10 @@ async function openPortal(){
   if(!perfilSemFolha())html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('descontos-funcionarios-patch.js?v=20261203-1',location.href).href+'"></scr'+'ipt>');
   // Central de Auditoria RH: importar várias folhas de uma vez (Dados → Importar Folhas), Folhas por Competência e histórico 01–10/2026.
   if(!perfilSemFolha())html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('rh-folhas-patch.js?v=20261203-ap',location.href).href+'"></scr'+'ipt>');
+  // Rescisões: importação em lote e conciliação na Central de Auditoria RH.
+  if(!perfilSemFolha())html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('rh-rescisoes-patch.js?v=20261204-1',location.href).href+'"></scr'+'ipt>');
+  // Menus e cobertura integrada de dados dentro da Central de Auditoria RH.
+  if(!perfilSemFolha())html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('rh-integracao-patch.js?v=20261204-1',location.href).href+'"></scr'+'ipt>');
   // Perfis colaborador e carregador: escondem RH / Folha, Rescisão, Comissões, Descontos Funcionários, Crediário e Faltas e Atrasos (o banco já bloqueia os dados).
   if(perfilSemFolha())html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('colaborador-restricoes-patch.js?v=20261119-2',location.href).href+'"></scr'+'ipt>');
   var blob=new Blob([html],{type:'text/html;charset=utf-8'});
