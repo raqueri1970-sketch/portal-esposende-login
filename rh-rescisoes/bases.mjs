@@ -86,64 +86,156 @@ function auditarFolha(bases, doc, known, mask) {
   return checks;
 }
 
+function atalho(check, view, competencia, matricula = '') {
+  return {...check,atalho:{view,competencia,matricula}};
+}
+
+export function pontosAteSaida(person, header, saida) {
+  const ultimaData = header.periodo_fim < saida ? header.periodo_fim : saida;
+  const [year,endMonth] = header.periodo_fim.split('-').map(Number);
+  const before = value => String(value || '').split(/\s+/).filter(day => {
+    const match = day.match(/^(\d{2})\/(\d{2})$/);
+    if (!match) return false;
+    const occYear = Number(match[2]) > endMonth ? year - 1 : year;
+    const occurrence = dataISO(occYear + '-' + match[2] + '-' + match[1]);
+    return occurrence && occurrence >= header.periodo_ini && occurrence <= ultimaData;
+  });
+  return {faltas:before(person.dF),banco:before(person.dFb),atrasos:before(person.dA),atestados:before(person.dT),afastamentos:before(person.dX)};
+}
+
 async function auditarPonto(sb, doc, known, getData) {
-  if (!known || !doc.nome) return [note('Ponto', 'Identificação no espelho', 'pendente', 'Faltas e Atrasos', 'O espelho exige matrícula identificada e nome compatível.')];
-  const periods = await rows(sb.from('rh_ponto_mensal').select('competencia,periodo_ini,periodo_fim,arquivo').eq('tenant_id',tenant)
-    .lte('periodo_ini',doc.saida).gte('periodo_fim',doc.saida).order('periodo_fim').limit(4));
-  const header = periods.find(x => x.periodo_fim === doc.saida) || periods[0];
-  if (!header) return [note('Ponto', 'Cobertura até o desligamento', 'pendente', 'Faltas e Atrasos', 'Nenhum espelho mensal cobre a data de saída.')];
-  const people = await getData(header.competencia);
-  const found = people.filter(row => matricula(row.c) === known && normalizar(row.n) === normalizar(doc.nome));
-  if (found.length !== 1) return [note('Ponto', 'Registro do desligado', 'pendente', header.arquivo, 'O espelho também pode excluir desligados. Solicite o ponto individual quando o vínculo não aparecer.')];
-  const person = found[0];
-  const included = day => {
-    const suffix = doc.saida.slice(5);
-    const reversed = day.split('/').reverse().join('-');
-    return (header.periodo_ini.slice(0,4) !== header.periodo_fim.slice(0,4) && reversed >= header.periodo_ini.slice(5)) || reversed <= suffix;
-  };
-  const before = value => String(value || '').split(/\s+/).filter(day => /^\d\d\/\d\d$/.test(day) && included(day));
-  const faltas = before(person.dF), atrasos = before(person.dA), afastamentos = before(person.dX);
-  const summary = countLabel(faltas.length) + ' registro(s) de falta, ' + countLabel(atrasos.length) + ' de atraso e ' + countLabel(afastamentos.length) + ' de afastamento até a saída.';
-  const pointAmounts = doc.items.filter(row => row.value && ['faltas','dsr','banco-horas','hora-extra'].includes(row.key));
-  const result = [note('Ponto', 'Ocorrências do espelho', 'informativo', header.arquivo, header.periodo_ini + ' a ' + header.periodo_fim + ' · ' + summary)];
-  if (header.periodo_fim !== doc.saida || person.sd == null) result.push(note('Ponto','Saldo de horas na saída','pendente',header.arquivo,'O saldo do espelho está na posição do fechamento. Para validar o TRCT, use a posição na data de desligamento.'));
-  else result.push(note('Ponto','Saldo de horas na saída','informativo',header.arquivo,person.sd + ' minutos registrados em ' + doc.saida + '.'));
-  if (pointAmounts.length || faltas.length || atrasos.length || person.sd) {
-    result.push(note('Ponto', 'Reflexo do ponto nas verbas', 'pendente', header.arquivo, 'Confirme os valores com a jornada, a compensação, a convenção e a memória de cálculo rescisória.'));
+  const base = 'Espelho de ponto · AbsisRH';
+  if (!known || !doc.nome) return [note('Ponto','Identificação no espelho','pendente',base,'O espelho exige matrícula identificada e nome compatível.')];
+  const readHeaders = () => sb.from('rh_ponto_mensal').select('competencia,periodo_ini,periodo_fim,arquivo').eq('tenant_id',tenant);
+  const [covering,earlier] = await Promise.all([
+    rows(readHeaders().lte('periodo_ini',doc.saida).gte('periodo_fim',doc.saida).order('periodo_fim').limit(4)),
+    rows(readHeaders().lt('periodo_fim',doc.saida).order('periodo_fim',{ascending:false}).limit(2))
+  ]);
+  const month = doc.saida.slice(0,7);
+  const checks = [];
+  for (const header of [...covering,...earlier]) {
+    const people = await getData(header.competencia);
+    const found = people.filter(row => matricula(row.c) === known && normalizar(row.n) === normalizar(doc.nome));
+    if (found.length > 1) return [atalho(note('Ponto','Identificação no espelho','pendente',header.arquivo,'Há mais de um registro com o mesmo nome e matrícula.'),'espelho',header.competencia,known)];
+    if (!found.length) continue;
+    const person = found[0];
+    const x = pontosAteSaida(person,header,doc.saida);
+    const format = (name,days) => name + ' ' + countLabel(days.length) + (days.length ? ' (' + days.join(', ') + ')' : '');
+    const summary = [format('faltas',x.faltas),format('faltas no banco',x.banco),format('atrasos',x.atrasos),format('datas com atestado',x.atestados),format('afastamentos',x.afastamentos)].join(' · ');
+    checks.push(atalho(note('Ponto','Ocorrências do espelho','informativo',header.arquivo,
+      header.periodo_ini + ' a ' + header.periodo_fim + ' · ' + summary),'espelho',header.competencia,known));
+    if (header.periodo_fim === doc.saida && person.sd != null) checks.push(note('Ponto','Saldo do banco na saída','informativo',header.arquivo,person.sd + ' minutos registrados em ' + doc.saida + '.'));
+    else checks.push(note('Ponto','Saldo do banco na saída','pendente',header.arquivo,'O espelho disponível tem saldo de fechamento em ' + header.periodo_fim + '. Confira a posição na data do desligamento.'));
+    if (header.periodo_fim < doc.saida) checks.push(note('Ponto','Cobertura até o desligamento','pendente',base,'O vínculo foi encontrado em um espelho anterior. O período até a saída precisa de evidência individual.'));
+    const pointAmounts = doc.items.filter(row => row.value && ['faltas','dsr','banco-horas','hora-extra'].includes(row.key));
+    if (pointAmounts.length || x.faltas.length || x.banco.length || x.atrasos.length || person.sd) {
+      checks.push(note('Ponto','Reflexo do ponto nas verbas','pendente',header.arquivo,'Valide os valores com a jornada, os lançamentos de compensação e a memória de cálculo.'));
+    }
+    return checks;
+  }
+  return [atalho(note('Ponto','Vínculo ou competência no espelho','pendente',base,
+    covering.length ? 'O espelho cobre a data da saída, mas o vínculo não foi encontrado com segurança.' : 'Nenhum espelho mensal desse vínculo cobre a saída.'),'espelho',month,known)];
+}
+
+function parcelaKey(row) {
+  const document = String(row.documento ?? '').trim().toUpperCase();
+  const part = matricula(row.parcela);
+  return document && /^\d+$/.test(part) ? document + '/' + part : '';
+}
+const valorParcela = rows => soma(rows.map(item => Math.abs(cents(item.valor) || 0)));
+const eventoCrediario = value => Number(value) === 1260 || campoRubrica(value) === 'crediario' || /^(1260\b|compra loja)/.test(normalizar(value));
+
+export function cruzarCrediario(doc, {parcelas,baixas,resc,folha,arquivos}) {
+  const base = 'Desconto em Folha · Crediário';
+  const month = doc.saida.slice(0,7);
+  const result = [];
+  const credits = doc.items.filter(item => item.kind === 'desconto' && item.key === 'crediario');
+  const amount = soma(credits.map(item => item.value));
+  const summary = resc.filter(item => !item.documento);
+  const parcelEntries = resc.filter(item => parcelaKey(item));
+  const uniqueResc = new Set(parcelEntries.map(parcelaKey));
+  if (resc.length) {
+    if (summary.length === 1 || (resc.length === uniqueResc.size && summary.length === 0)) {
+      const logged = summary.length ? summary : parcelEntries;
+      result.push(compare('Crediário','Desconto rescisório registrado',amount,valorParcela(logged),base,'Rubrica 1260 ou descrição equivalente na base de rescisões.'));
+    } else result.push(note('Crediário','Desconto rescisório ambíguo','pendente',base,'Há parcelas repetidas ou registros sem identificação suficiente.'));
+  } else if (amount) result.push(note('Crediário','Desconto sem lançamento rescisório localizado','pendente',base,'O TRCT informa ' + brl(amount) + ' em compras. Confira o lançamento 1260 no extrato.'));
+
+  const due = parcelas.filter(item => item.lancamento && item.lancamento <= doc.saida &&
+    !(/^BRA\d/i.test(item.documento) && item.vencimento?.slice(0,7) > month));
+  const purchases = new Map();
+  const overlaps = new Set();
+  for (const item of due) {
+    const key = parcelaKey(item);
+    if (!key) continue;
+    if (purchases.has(key)) overlaps.add(key);
+    else purchases.set(key,item);
+  }
+  const paid = new Map();
+  for (const item of baixas) {
+    const key = parcelaKey(item);
+    const purchase = purchases.get(key);
+    const value = cents(item.valor);
+    if (!purchase || overlaps.has(key) || !item.data_baixa || item.data_baixa < purchase.lancamento || item.data_baixa > doc.saida || value == null || value <= 0) continue;
+    const previous = paid.get(key);
+    if (!previous) paid.set(key,{value,day:item.data_baixa,count:1});
+    else { previous.count++; if (item.data_baixa < previous.day) Object.assign(previous,{value,day:item.data_baixa}); }
+  }
+  const confirmedOpen = due.filter(item => {
+    const recorded = paid.get(parcelaKey(item));
+    return !recorded || recorded.count !== 1 || recorded.value !== cents(item.valor);
+  });
+  const amountOpen = valorParcela(confirmedOpen);
+  const limit = atalho(note('Crediário','Parcelas sem baixa integral identificada até a saída',amountOpen || amount ? 'pendente' : 'informativo',base,
+    countLabel(confirmedOpen.length) + ' parcela(s) no recorte · ' + brl(amountOpen) + '. Confira o saldo final, a competência do lote e a autorização do desconto.'),'crediario-ex',month);
+  result.push(limit);
+  if (overlaps.size || [...paid.values()].some(item => item.count > 1)) result.push(note('Crediário','Parcelas ou baixas com mais de um registro','pendente',base,'Confirme os registros repetidos no extrato antes de apurar o saldo.'));
+
+  const alreadyPaid = parcelEntries.filter(item => {
+    const key = parcelaKey(item), original = purchases.get(key), baixa = paid.get(key);
+    return uniqueResc.size === parcelEntries.length && original && baixa?.count === 1 &&
+      baixa.day < month + '-01' && baixa.value === cents(original.valor) && baixa.value === cents(item.valor);
+  });
+  if (alreadyPaid.length) result.push(atalho(note('Crediário','Possível desconto repetido na rescisão','pendente',base,
+    alreadyPaid.map(item => parcelaKey(item) + ' · baixa de ' + paid.get(parcelaKey(item)).day + ' · ' + brl(cents(item.valor))).join('; ')),'crediario-ex',month));
+
+  const origin = new Map(arquivos.map(row => [row.id, row.origem]));
+  const previous = folha.filter(item => origin.has(item.arquivo_id) && origin.get(item.arquivo_id) !== 'trct' &&
+    item.competencia < month && eventoCrediario(item.evento));
+  if (previous.length) {
+    const details = new Map();
+    for (const item of previous) {
+      if (!details.has(item.competencia)) details.set(item.competencia,[]);
+      details.get(item.competencia).push(item);
+    }
+    const trail = [...details].map(([comp,items]) => {
+      const totals = items.filter(item => !item.documento);
+      return comp + ' · ' + (totals.length === 1 ? brl(valorParcela(totals)) : totals.length ? 'lançamentos consolidados sobrepostos' : countLabel(items.length) + ' parcela(s) lançadas');
+    });
+    result.push(atalho(note('Crediário','Histórico de compras descontadas em folha','informativo',base,trail.join(' | ')),'crediario',month));
   }
   return result;
 }
 
 async function auditarCrediario(sb, doc, known, desligados) {
   const same = desligados.filter(row => row.saida === doc.saida);
-  const current = same.length === 1 && (!known || matricula(same[0].matricula) === known);
-  const [parcelas, baixas, resc] = await Promise.all([
+  const base = 'Desconto em Folha · Crediário';
+  if (same.length !== 1 || (known && matricula(same[0].matricula) !== known)) {
+    return [note('Crediário','Vínculo no desligamento','pendente',base,'Confirme a saída e a matrícula na base de desligados.')];
+  }
+  const [parcelas,baixas,resc,folha] = await Promise.all([
     rows(sb.from('cred_parcelas').select('documento,parcela,lancamento,vencimento,valor,valor_anterior').eq('cpf',doc.cpf).order('chave').limit(1000)),
     rows(sb.from('cred_baixas').select('documento,parcela,data_baixa,valor').eq('cpf',doc.cpf).order('chave').limit(1000)),
-    rows(sb.from('cred_rescisoes').select('matricula,evento,descricao_evento,valor,documento,parcela').eq('cpf',doc.cpf).eq('data_rescisao',doc.saida).order('id').limit(1000))
+    rows(sb.from('cred_rescisoes').select('matricula,evento,descricao_evento,valor,documento,parcela').eq('cpf',doc.cpf).eq('data_rescisao',doc.saida).order('id').limit(1000)),
+    rows(sb.from('cred_folha').select('matricula,competencia,evento,documento,parcela,valor,arquivo_id').eq('cpf',doc.cpf).lte('competencia',doc.saida.slice(0,7)).order('id').limit(1000))
   ]);
-  const base = 'Desconto em Folha · Crediário';
-  const result = [];
-  if (!current || [parcelas,baixas,resc].some(x => x.length === 1000)) return [note('Crediário','Vínculo ou cobertura incompleta','pendente',base,'Confirme a saída na base de desligados e a cobertura do extrato.')];
-  const credits = doc.items.filter(item => item.key === 'crediario' && item.kind === 'desconto');
-  const amount = soma(credits.map(item => item.value));
-  const matching = resc.filter(item => (!item.matricula || !known || matricula(item.matricula) === known) && (Number(item.evento) === 1260 || campoRubrica(item.descricao_evento) === 'crediario'));
-  if (matching.length) {
-    const registry = matching.filter(item => !item.documento);
-    const ids = matching.map(item => item.documento + '/' + item.parcela);
-    if (registry.length === 1 || (!registry.length && new Set(ids).size === ids.length && ids.every(id => !id.startsWith('null/')))) {
-      const logged = registry.length ? registry : matching;
-      result.push(compare('Crediário','Desconto rescisório registrado',amount,soma(logged.map(item => Math.abs(cents(item.valor) || 0))),base,'Rubrica 1260 ou descrição equivalente na base de rescisões.'));
-    } else result.push(note('Crediário','Desconto rescisório ambíguo','pendente',base,'Existem linhas sobrepostas do mesmo desconto. Confirme o extrato.'));
-  } else if (amount) result.push(note('Crediário','Desconto sem lançamento rescisório localizado','pendente',base,'O TRCT informa ' + brl(amount) + ' em compras. Confira o lançamento 1260 no extrato.'));
-  const due = parcelas.filter(item => item.lancamento && item.lancamento <= doc.saida &&
-    !(/^BRA\d/i.test(item.documento) && item.vencimento?.slice(0,7) > doc.saida.slice(0,7)));
-  const paidKeys = new Set(baixas.filter(item => item.data_baixa && item.data_baixa < doc.saida.slice(0,7) + '-01').map(item => item.documento + '/' + item.parcela));
-  const open = due.filter(item => !paidKeys.has(item.documento + '/' + item.parcela));
-  const estimated = soma(open.map(item => cents(item.valor) || 0));
-  result.push(note('Crediário','Parcelas sem baixa anterior ao mês da saída',estimated || amount ? 'pendente' : 'informativo',base,
-    countLabel(open.length) + ' parcela(s) localizadas · ' + brl(estimated) + '. Confira a autorização do desconto, o fechamento na saída e baixas do mês.'));
-  return result;
+  if ([parcelas,baixas,resc,folha].some(x => x.length === 1000)) return [note('Crediário','Cobertura do extrato','pendente',base,'O extrato chegou ao limite da consulta. Confirme as parcelas na tela de origem.')];
+  const idFiles = [...new Set(folha.map(item => item.arquivo_id).filter(Boolean))];
+  const fileGroups = Array.from({length:Math.ceil(idFiles.length / 80)},(_,index) => idFiles.slice(index * 80,(index + 1) * 80));
+  const arquivos = (await Promise.all(fileGroups.map(ids => rows(sb.from('cred_arquivos').select('id,origem').in('id',ids))))).flat();
+  const account = item => !item.matricula || !known || matricula(item.matricula) === known;
+  const matching = resc.filter(item => account(item) && (eventoCrediario(item.evento) || eventoCrediario(item.descricao_evento)));
+  return cruzarCrediario(doc,{parcelas,baixas,resc:matching,folha:folha.filter(account),arquivos});
 }
 
 function auditarComissoes(cache, doc) {

@@ -209,8 +209,8 @@ function modal(html) {
 function openFinding(cases,title) {
   modal('<h2 id="ra-detail-title">' + escape(title) + '</h2><ul>' + cases.map(doc => `<li><button type="button" class="ra-link" data-doc="${doc.id}">${escape(displayName(doc))}</button> · ${date(doc.saida)}</li>`).join('') + '</ul>');
 }
-function tableChecks(checks) {
-  return `<div class="ra-table"><table><thead><tr><th>Conferência e fonte</th><th>TRCT / pago</th><th>Base / devido</th><th>Diferença</th><th>Resultado</th></tr></thead><tbody>${checks.map(check => `<tr><td><strong>${escape(check.group + ' · ' + check.title)}</strong><small>${escape([check.source,check.detail].filter(Boolean).join(' · '))}</small></td><td>${brl(check.pdf)}</td><td>${brl(check.base)}</td><td>${brl(safeDifference(check))}</td><td><span class="ra-tag ra-${check.status}">${label[check.status]}</span></td></tr>`).join('')}</tbody></table></div>`;
+function tableChecks(checks, atalhos = false) {
+  return `<div class="ra-table"><table><thead><tr><th>Conferência e fonte</th><th>TRCT / pago</th><th>Base / devido</th><th>Diferença</th><th>Resultado</th></tr></thead><tbody>${checks.map(check => `<tr><td><strong>${escape(check.group + ' · ' + check.title)}</strong><small>${escape([check.source,check.detail].filter(Boolean).join(' · '))}</small>${atalhos && check.atalho ? `<button class="ra-link" type="button" data-bases-view="${escape(check.atalho.view)}" data-competencia="${escape(check.atalho.competencia)}" data-matricula="${escape(check.atalho.matricula)}">Abrir fonte no RH</button>` : ''}</td><td>${brl(check.pdf)}</td><td>${brl(check.base)}</td><td>${brl(safeDifference(check))}</td><td><span class="ra-tag ra-${check.status}">${label[check.status]}</span></td></tr>`).join('')}</tbody></table></div>`;
 }
 function openDoc(doc) {
   active = doc;
@@ -232,7 +232,7 @@ function openDoc(doc) {
         ${ocrFields}${review}<button class="dash-btn" type="submit">Revisar e cruzar novamente</button><p id="ra-review-error" role="alert"></p>
       </form>
     </details>
-    ${tableChecks(doc.audit.checks)}
+    ${tableChecks(doc.audit.checks,true)}
     <details class="ra-settings"><summary>Rubricas lidas no PDF · ${doc.items.length}</summary><div class="ra-table"><table><thead><tr><th>Rubrica</th><th>Categoria</th><th>Página</th><th>Valor</th></tr></thead><tbody>${doc.items.map(row => `<tr><td>${escape(row.title)}</td><td>${row.kind}</td><td>${row.page}</td><td>${brl(row.value)}</td></tr>`).join('')}</tbody></table></div></details>`);
 }
 function exportRows() {
@@ -307,6 +307,12 @@ page.addEventListener('click',async event => {
   if (item) openDoc(docs.find(doc => doc.id === item.dataset.doc));
   const found = event.target.closest('[data-finding]');
   if (found) findings[Number(found.dataset.finding)]?.abrir();
+  const base = event.target.closest('[data-bases-view]');
+  if (base) {
+    const {basesView,competencia,matricula} = base.dataset;
+    byId('detail').close();
+    window.dispatchEvent(new CustomEvent('rh-auditoria-abrir',{detail:{view:basesView,competencia,matricula}}));
+  }
   if (event.target.id === 'ra-original' && active) download(active.original,active.file);
   if (event.target.id === 'ra-remove' && active && !busy) {
     const doc = active;
