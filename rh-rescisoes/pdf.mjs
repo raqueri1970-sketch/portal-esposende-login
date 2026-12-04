@@ -65,7 +65,7 @@ export async function lerArquivoPDF(file, progress = () => {}) {
         worker ||= await ocrLib.createWorker('por', 1, {
           workerPath:ocrBase + 'worker.min.js',
           corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1/',
-          langPath:'https://tessdata.projectnaptha.com/4.0.0_fast/'
+          langPath:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/por@1.0.0/4.0.0_best_int/'
         });
         items = await ocrPage(page, worker);
       } else progress(number, pdf.numPages, false);

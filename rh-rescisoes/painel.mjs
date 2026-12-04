@@ -111,7 +111,7 @@ async function analyze() {
   const seen = new Map();
   for (const doc of docs) {
     const key = chaveVinculo(doc);
-    if (key) seen.set(key,1 + (seen.get(key) || 0));
+    if (key && (!doc.ocr || doc.ocrConfirmed)) seen.set(key,1 + (seen.get(key) || 0));
   }
   const reader = criarLeitorBases(db(),{
     folhas:() => typeof folhasOrdenadas === 'function' ? folhasOrdenadas() : [],
@@ -123,7 +123,7 @@ async function analyze() {
       const key = chaveVinculo(doc);
       doc.versions = seen.get(key) || 0;
       let data = {};
-      if (key && doc.versions === 1) {
+      if (key && doc.versions === 1 && (!doc.ocr || doc.ocrConfirmed)) {
         try { data = await reader(doc); }
         catch {
           data.checks = [{group:'Bases',title:'Falha no cruzamento',status:'pendente',source:'Portal',detail:'Atualize os cruzamentos para tentar novamente.'}];

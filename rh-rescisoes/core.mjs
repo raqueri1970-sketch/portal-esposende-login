@@ -235,6 +235,11 @@ export function auditar(doc, bases) {
       'Referência aritmética sobre as rubricas 65, 66 e 71 discriminadas no termo. Confira incidências ou diferenças de arredondamento.'));
   }
 
+  if (doc.ocr && !doc.ocrConfirmed) {
+    return finalizar(checks.map(check => check.status === 'divergencia' ? {
+      ...check, status:'pendente', detail:'Revise os valores extraídos antes de classificar a diferença.'
+    } : check));
+  }
   if (!chaveVinculo(doc) || doc.versions > 1) return finalizar(checks);
   for (const check of bases.checks || []) checks.push(check);
 

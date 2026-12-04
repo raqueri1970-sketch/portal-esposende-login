@@ -30,6 +30,12 @@ test('versões conflitantes não reaproveitam o mesmo crédito', () => {
   assert.equal(check('Versões ou complementos',[payment],{...doc,versions:2}).status,'pendente');
 });
 
+test('leitura de OCR pendente não vira divergência financeira confirmada', () => {
+  const scan = {...doc,ocr:true,totals:{...doc.totals,liquido:100}};
+  assert.equal(auditar(scan,{evidence:[payment]}).status,'pendente');
+  assert.equal(check('Líquido efetivamente creditado',[payment],scan),undefined);
+});
+
 test('o termo lê identificação e registra a fonte de cada verba', () => {
   const lines = [
     [[32,'TERMO DE RESCISÃO DO CONTRATO DE TRABALHO']],
