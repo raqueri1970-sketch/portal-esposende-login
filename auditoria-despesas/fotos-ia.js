@@ -371,15 +371,15 @@ function abrirApontamento(a) {
   if (!m) { m = document.createElement('div'); m.id = 'adpMod'; m.className = 'adp-lb'; m.addEventListener('click', e => { if (e.target === m) m.classList.remove('on'); }); document.body.appendChild(m); }
   AP_ABERTO = a.id;
   const it = a.itens.slice().sort((p, q) => (p.rev ? 1 : 0) - (q.rev ? 1 : 0) || q.d.valor - p.d.valor), pend = it.filter(i => !i.rev).length;
-  const k = esc(a.id);
+  const k = esc(a.id), dup = DUP_RX.test(a.id);
   m.innerHTML = `<div class="card adp-modal"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(a.t)}</h3><span class="row">${pend > 1 ? `<button class="btn adp-ok" onclick="aprovarTodas(event)">✓ Aprovar todas (${pend})</button>` : ''}<button class="btn" onclick="$('adpMod').classList.remove('on')">✕</button></span></div>
     <div class="small mut" style="margin:6px 0 10px">${esc(a.d)} → ${esc(a.rec)}</div>
     <div class="tw"><table><thead><tr><th>Relatório</th><th>Despesa</th><th>Fornecedor</th><th>Loja</th><th class="n">Valor</th><th>Por quê</th><th>Revisão</th></tr></thead><tbody>
     ${it.map(i => { const r = esc(i.rel), id = esc(i.d.id); return `<tr class="adp-lin${i.rev ? ' adp-r-' + i.rev.s : ''}" onclick="irPara('${r}','${id}')"><td>#${r}</td><td>#${id}</td><td>${esc(i.d.fornecedor)}</td><td>${esc(i.d.loja || '—')}</td><td class="n">${brl(i.d.valor)}</td><td class="small">${esc(String(i.txt || '').slice(0, 160))}</td>
       <td class="adp-revc">${i.rev ? `${chipRev(i.rev)}${i.rev.obs ? `<div class="small mut">${esc(i.rev.obs)}</div>` : ''}<button class="btn adp-mini" onclick="revisar('${r}','${id}','${(i.d.revisoes || {})[a.id] ? k : '*'}',null,event)">desfazer</button>`
-        : `<button class="btn adp-mini adp-ok" title="Apurado e aceito: sai dos apontamentos" onclick="revisar('${r}','${id}','${k}','aprovado',event)">✓ Aprovar</button><button class="btn adp-mini adp-no" title="Irregularidade confirmada" onclick="revisar('${r}','${id}','${k}','reprovado',event)">✗ Reprovar</button>`}</td></tr>`; }).join('')}</tbody></table></div>
-    <div class="small mut" style="margin-top:8px">Clique na linha para ver a despesa e a foto. <b>Aprovar</b> = apurado e aceito (sai deste apontamento). <b>Reprovar</b> = irregularidade confirmada (continua aparecendo, em vermelho).</div></div>`;
-  m.classList.add('on');
+        : `<button class="btn adp-mini adp-ok" title="Apurado e aceito: sai dos apontamentos" onclick="revisar('${r}','${id}','${k}','aprovado',event)">✓ Aprovar</button><button class="btn adp-mini adp-no" title="Irregularidade confirmada" onclick="revisar('${r}','${id}','${k}','reprovado',event)">✗ Reprovar</button>`}</td></tr>${dup ? `<tr class="adp-parl"><td colspan="7">${blocoParDup(i.rel, i.d, true) || '<span class="small mut">Não achei a outra despesa do par no texto do apontamento.</span>'}</td></tr>` : ''}`; }).join('')}</tbody></table></div>
+    <div class="small mut" style="margin-top:8px">${dup ? 'Abaixo de cada linha, as fotos das duas despesas do par, lado a lado: se for o mesmo cupom, reprove (glosar uma). ' : ''}Clique na linha para ver a despesa e a foto. <b>Aprovar</b> = apurado e aceito (sai deste apontamento). <b>Reprovar</b> = irregularidade confirmada (continua aparecendo, em vermelho).</div></div>`;
+  m.classList.add('on'); preencherFotos(m);
 }
 function irPara(rel, id) {
   const m = $('adpMod'); if (m) m.classList.remove('on');
@@ -489,6 +489,7 @@ function renderPainel() {
       : `<div class="small mut">${lidas.length ? 'Nenhum item lido nas fotos existe com saldo no almoxarifado.' : 'Aparece depois da leitura das fotos: cada item do cupom é procurado no estoque do almoxarifado.'}</div>`}</div>
   </div>
   ${blocoSallamo(salR)}
+  ${blocoVeiculos(base)}
   <h2 style="margin-top:18px">Fila de auditoria · comece por aqui</h2>
   <div class="pgrid">${fila.length ? fila.map(x => `<div class="card adp-fila ${x.g === 3 ? 'alta' : 'media'}" onclick="irPara('${esc(x.r.relatorio)}','${esc(x.d.id)}')" tabindex="0" onkeydown="if(event.key==='Enter')this.click()">
       ${(x.d.fotos_paths || [])[0] ? `<img data-foto="${esc(x.d.fotos_paths[0])}" alt="Comprovante da despesa #${esc(x.d.id)}" loading="lazy">` : '<div class="adp-sem">sem foto</div>'}
@@ -497,4 +498,113 @@ function renderPainel() {
       <div class="row" style="margin-top:6px"><button class="btn adp-mini adp-ok" onclick="revisar('${esc(x.r.relatorio)}','${esc(x.d.id)}','*','aprovado',event)">✓ Aprovar</button><button class="btn adp-mini adp-no" onclick="revisar('${esc(x.r.relatorio)}','${esc(x.d.id)}','*','reprovado',event)">✗ Reprovar</button></div></div></div>`).join('') : '<div class="card vazio">Nenhuma despesa pendente de revisão com apontamento alto ou médio neste filtro.</div>'}</div>`;
   RHAp.ligar($('adpAp'), aps);
   preencherFotos(el);
+}
+
+// ---------- Duplicadas: as fotos das duas despesas lado a lado ----------
+const DUP_RX = /^r:(duplicada|duplicada outro|relançada|foto repetida)$/;
+function achaDespesa(rel, id) { const p = PAY[rel]; return p ? (p.despesas || []).find(y => String(y.id) === String(id)) || null : null; }
+// O par vem do texto do apontamento ("da despesa #X deste relatório", "#X do relatório #Y", "já está no relatório #Y")
+// Índice dos pares, montado uma vez por carga: ida (o texto do apontamento cita a outra) e volta (a outra cita esta)
+let DUPIDX = null;
+function idxDup() {
+  const sig = LISTA.map(r => r.relatorio + ':' + (r.payload.despesas || []).length).join(',');
+  if (DUPIDX && DUPIDX.lista === LISTA && DUPIDX.sig === sig) return DUPIDX.m;
+  const m = new Map(), liga = (r1, id1, r2, id2) => { if (String(r1) === String(r2) && String(id1) === String(id2)) return; const k = r1 + '|' + id1, s2 = m.get(k) || new Map(); s2.set(r2 + '|' + id2, {rel: String(r2), id: String(id2)}); m.set(k, s2); };
+  for (const r of LISTA) for (const d of (r.payload.despesas || [])) {
+    const t = String(d.achado || ''), rel = r.relatorio, par = [];
+    for (const x of t.matchAll(/despesa #(\d+) deste relat[óo]rio/gi)) par.push([rel, x[1]]);
+    for (const x of t.matchAll(/despesa #(\d+) do relat[óo]rio #(\d+)/gi)) par.push([x[2], x[1]]);
+    for (const x of t.matchAll(/despesa #(\d+) j[áa] est[áa] no relat[óo]rio #(\d+)/gi)) par.push([x[2], x[1]]);
+    for (const x of t.matchAll(/mesmo cupom da despesa #(\d+)/gi)) par.push([rel, x[1]]);
+    for (const [r2, id2] of par) { liga(rel, d.id, r2, id2); liga(r2, id2, rel, d.id); }
+  }
+  DUPIDX = {lista: LISTA, sig, m}; return m;
+}
+function parceirosDup(rel, d) {
+  const s2 = idxDup().get(rel + '|' + d.id);
+  return s2 ? [...s2.values()].map(p => ({...p, d: achaDespesa(p.rel, p.id)})) : [];
+}
+function cartaoPar(rel, id, d, titulo) {
+  if (!d) return `<div class="adp-parc"><div class="small"><b>${esc(titulo)}</b> · #${esc(rel)} · #${esc(id)}</div><div class="small mut">Despesa não encontrada: o relatório #${esc(rel)} não está importado aqui.</div></div>`;
+  return `<div class="adp-parc"><div class="row" style="justify-content:space-between;gap:6px"><span class="small"><b>${esc(titulo)}</b> · relatório #${esc(rel)} · despesa #${esc(id)}</span><button class="btn adp-mini" onclick="irPara('${esc(rel)}','${esc(id)}')">ver despesa</button></div>
+    <div><b>${esc(d.fornecedor || '')}</b> · ${brl(d.valor)}</div><div class="small mut">${esc(d.data_doc || '')} ${esc(d.hora_doc || '')} · ${esc(d.conta || '')}${d.documento ? ' · doc. ' + esc(d.documento) : ''}${(d.leitura || {}).total != null ? ' · cupom lido ' + brl(d.leitura.total) : ''}</div>
+    ${d.obs ? `<div class="small mut">${esc(String(d.obs).slice(0, 140))}</div>` : ''}
+    ${miniFotos(d, 4) || '<div class="adp-semfoto">sem foto guardada</div>'}</div>`;
+}
+function blocoParDup(rel, d, comEsta) {
+  const ps = parceirosDup(rel, d); if (!ps.length) return '';
+  return `<div class="adp-par">${comEsta ? cartaoPar(rel, d.id, d, 'Esta despesa') : ''}${ps.map(p => cartaoPar(p.rel, p.id, p.d, comEsta ? 'Duplicada com' : 'Comparar com a despesa duplicada')).join('')}</div>`;
+}
+
+// ---------- Despesas por veículo (placa do relatório, da foto ou da observação) ----------
+const PLACA_RX = /\b([A-Z]{3})[\s-]?(\d[A-Z0-9]\d{2})\b/i, PLACA_RX6 = /\b([A-Z]{3})[\s-]?(\d[A-Z0-9]?\d{1,2})\b/i;
+const fmtPlaca = p => p.slice(0, 3) + '-' + p.slice(3);
+function placaDe(d) {
+  const L = d.leitura || {};
+  for (const [s, fonte] of [[d.placa, 'relatório'], [L.placa, 'foto'], [d.obs, 'observação']]) {
+    const t = String(s || ''); if (!t || t === '—') continue;
+    const m = PLACA_RX.exec(t); if (m) return {p: (m[1] + m[2]).toUpperCase(), fonte, prov: /prov[áa]vel/i.test(t)};
+    if (fonte !== 'observação') { const m6 = PLACA_RX6.exec(t); if (m6) return {p: (m6[1] + m6[2]).toUpperCase(), fonte, prov: true, inc: true}; }
+  }
+  return null;
+}
+function lev1(a, b) { // distância de edição até 1 (leitura com um caractere trocado/faltando)
+  if (a === b) return true; if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, dif = 0;
+  while (i < a.length && j < b.length) { if (a[i] === b[j]) { i++; j++; continue; } if (++dif > 1) return false; if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; } }
+  return dif + (a.length - i) + (b.length - j) <= 1;
+}
+const CAT_V = c => /combust/i.test(c) ? 'comb' : /estacion|ped[áa]g/i.test(c) ? 'estac' : /ve[íi]cul|pneu|borrach|mec[âa]n/i.test(c) ? 'manut' : 'outros';
+function veiculos(base) {
+  const V = {}, sem = {n: 0, v: 0, itens: []};
+  for (const x of base) {
+    const pl = placaDe(x.d), cat = CAT_V(x.d.conta || '');
+    if (!pl) { if (cat !== 'outros') { sem.n++; sem.v += Number(x.d.valor) || 0; sem.itens.push({...x, pl: null}); } continue; }
+    (V[pl.p] ||= {p: pl.p, itens: []}).itens.push({...x, pl});
+  }
+  // junta leituras aproximadas (um caractere a mais/menos/trocado) na placa mais usada
+  const ks = Object.keys(V).sort((a, b) => V[b].itens.length - V[a].itens.length || b.length - a.length);
+  for (const k of ks.slice().reverse()) { const alvo = ks.find(o => o !== k && V[o] && o.length === 7 && V[o].itens.length >= V[k].itens.length && lev1(k, o) && k.slice(0, 3) === o.slice(0, 3)); if (alvo && V[k]) { V[k].itens.forEach(i => { i.pl = {...i.pl, aprox: k}; }); V[alvo].itens.push(...V[k].itens); delete V[k]; } }
+  const out = Object.values(V).map(v => {
+    const it = v.itens.sort((a, b) => isoBR(a.d.data_doc).localeCompare(isoBR(b.d.data_doc)));
+    const s = {comb: 0, estac: 0, manut: 0, outros: 0}, nComb = it.filter(i => CAT_V(i.d.conta || '') === 'comb').length;
+    it.forEach(i => { s[CAT_V(i.d.conta || '')] += Number(i.d.valor) || 0; });
+    const porDia = {}; it.filter(i => CAT_V(i.d.conta || '') === 'comb').forEach(i => { porDia[i.d.data_doc] = (porDia[i.d.data_doc] || 0) + 1; });
+    const maxDia = Math.max(0, ...Object.values(porDia));
+    const datas = it.map(i => i.d.data_doc).filter(Boolean);
+    return {p: v.p, it, n: it.length, tot: it.reduce((t, i) => t + (Number(i.d.valor) || 0), 0), s, nComb, maxDia, ini: datas[0] || '', fim: datas[datas.length - 1] || '',
+      rels: [...new Set(it.map(i => i.r.relatorio))], fontes: [...new Set(it.map(i => i.pl.fonte))], prov: it.every(i => i.pl.prov), aprox: it.some(i => i.pl.aprox || i.pl.inc)};
+  }).sort((a, b) => b.tot - a.tot);
+  return {lista: out, sem};
+}
+function isoBR(br) { const m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(String(br || '')); return m ? `${m[3]}-${m[2]}-${m[1]}` : String(br || ''); }
+let VEIC = null;
+function blocoVeiculos(base) {
+  VEIC = veiculos(base); const {lista, sem} = VEIC;
+  if (!lista.length && !sem.n) return '';
+  const tot = lista.reduce((s, v) => s + v.tot, 0);
+  return `<div class="card" id="adpVeic" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Despesas por veículo</h3><span class="small mut">${lista.length} placa(s) · ${brl(tot)}</span></div>
+    <div class="small mut" style="margin:4px 0 10px">Placa da despesa no relatório, lida na foto do cupom ou escrita na observação. Clique na placa para ver as despesas e as fotos.</div>
+    ${lista.length ? `<div class="tw"><table><thead><tr><th>Placa</th><th class="n">Despesas</th><th class="n">Total</th><th class="n">Combustível</th><th class="n">Estac./pedágio</th><th class="n">Manutenção</th><th class="n">Outras</th><th>Período</th><th>Relatórios</th><th>Alerta</th></tr></thead><tbody>
+    ${lista.map(v => `<tr class="adp-lin" onclick="abrirVeiculo('${v.p}')"><td><b>${fmtPlaca(v.p)}</b>${v.prov ? ' <span class="small mut">provável</span>' : ''}${v.aprox ? ' <span class="small mut" title="Leitura com um caractere diferente juntada a esta placa">≈</span>' : ''}<div class="small mut">${esc(v.fontes.join(', '))}</div></td>
+      <td class="n">${v.n}</td><td class="n"><b>${brl(v.tot)}</b></td><td class="n">${v.s.comb ? brl(v.s.comb) + `<div class="small mut">${v.nComb} abast.</div>` : '—'}</td><td class="n">${v.s.estac ? brl(v.s.estac) : '—'}</td><td class="n">${v.s.manut ? brl(v.s.manut) : '—'}</td><td class="n">${v.s.outros ? brl(v.s.outros) : '—'}</td>
+      <td class="small">${esc(v.ini)}${v.fim && v.fim !== v.ini ? ' a ' + esc(v.fim) : ''}</td><td class="small">${v.rels.map(r => '#' + esc(r)).join(' ')}</td>
+      <td>${v.maxDia >= 2 ? chip(v.maxDia + ' abast. no mesmo dia', 'r-alto') : ''}${v.nComb >= 4 ? chip(v.nComb + ' abastecimentos', 'r-medio') : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="small mut">Nenhuma despesa com placa.</div>'}
+    ${sem.n ? `<div class="small adp-clic" style="margin-top:8px;padding:3px 4px;color:#fcd34d" onclick="abrirVeiculo('')">Sem placa: ${sem.n} despesa(s) de veículo (combustível, estacionamento, pedágio, manutenção) · ${brl(sem.v)} — clique para ver</div>` : ''}
+  </div>`;
+}
+function abrirVeiculo(p) {
+  if (!VEIC) return;
+  const v = p ? VEIC.lista.find(x => x.p === p) : {p: '', it: VEIC.sem.itens, n: VEIC.sem.n, tot: VEIC.sem.v};
+  if (!v) return;
+  let m = $('adpMod');
+  if (!m) { m = document.createElement('div'); m.id = 'adpMod'; m.className = 'adp-lb'; m.addEventListener('click', e => { if (e.target === m) m.classList.remove('on'); }); document.body.appendChild(m); }
+  AP_ABERTO = null;
+  m.innerHTML = `<div class="card adp-modal"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${p ? 'Veículo ' + fmtPlaca(p) : 'Despesas de veículo sem placa'}</h3><button class="btn" onclick="$('adpMod').classList.remove('on')">✕</button></div>
+    <div class="small mut" style="margin:6px 0 10px">${v.n} despesa(s) · ${brl(v.tot)}${p ? '' : ' → exigir placa e km do hodômetro em todo abastecimento'}</div>
+    <div class="tw"><table><thead><tr><th>Data</th><th>Relatório</th><th>Despesa</th><th>Tipo</th><th>Fornecedor</th><th class="n">Valor</th>${p ? '<th>Placa lida</th>' : ''}<th>Fotos</th></tr></thead><tbody>
+    ${v.it.map(i => `<tr class="adp-lin" onclick="if(!event.target.closest('img'))irPara('${esc(i.r.relatorio)}','${esc(i.d.id)}')"><td>${esc(i.d.data_doc || '')} <span class="small mut">${esc(i.d.hora_doc || '')}</span></td><td>#${esc(i.r.relatorio)}</td><td>#${esc(i.d.id)}</td><td>${esc(i.d.conta || '')}</td><td>${esc(i.d.fornecedor || '')}</td><td class="n">${brl(i.d.valor)}</td>
+      ${p ? `<td class="small">${esc(i.pl.fonte)}${i.pl.aprox ? ' (lido ' + esc(i.pl.aprox) + ')' : ''}${i.pl.prov && !i.pl.aprox ? ' (provável)' : ''}</td>` : ''}<td>${miniFotos(i.d, 2)}</td></tr>`).join('')}</tbody></table></div>
+    <div class="small mut" style="margin-top:8px">Clique na linha para abrir a despesa; clique na foto para ampliar.</div></div>`;
+  m.classList.add('on'); preencherFotos(m);
 }
