@@ -8,8 +8,8 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="leitor-vexpenses.js?v=20261209-2"></script>
 <script src="../rh-apontamentos.js?v=20261209-2"></script>
-<script src="fotos-ia.js?v=20261209-6"></script>
-<script src="requisicoes.js?v=20261209-6"></script>
+<script src="fotos-ia.js?v=20261209-7"></script>
+<script src="requisicoes.js?v=20261209-7"></script>
 <link rel="stylesheet" href="../obras/obras-contas-pagar/comum.css?v=20261025-15">
 <style>
 /* Auditoria de Despesas: cards por relatório e, dentro dele, um card para cada parte da auditoria */
@@ -74,7 +74,8 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .adp-fila{display:grid;grid-template-columns:72px 1fr;gap:10px;cursor:pointer;border-top:3px solid var(--warn);font-size:13px}.adp-fila.alta{border-top-color:var(--bad)}.adp-fila:hover{border-color:var(--pri)}
 .adp-fila img,.adp-fila .adp-sem{width:72px;height:92px;object-fit:cover;border-radius:8px;background:var(--bg2);font-size:11px;color:var(--mut);display:flex;align-items:center;justify-content:center;text-align:center}
 .adp-v{font-weight:800;font-size:16px;font-variant-numeric:tabular-nums}
-.adp-modal{max-width:980px;width:100%;max-height:88vh;overflow:auto}.adp-lin{cursor:pointer}.adp-lin:hover td{background:rgba(59,130,246,.10)}
+#adpLb{z-index:60}.adp-par{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin:8px 0}.adp-parc{border:1px solid var(--line2);border-radius:10px;padding:8px;background:var(--bg2);display:flex;flex-direction:column;gap:4px}.adp-parl td{background:rgba(239,68,68,.05);padding-top:0}.adp-par .adp-fotos img{width:120px;height:150px}
+.adp-modal{max-width:1100px;width:100%;max-height:88vh;overflow:auto}.adp-lin{cursor:pointer}.adp-lin:hover td{background:rgba(59,130,246,.10)}
 .adp-pisca{outline:3px solid var(--pri);outline-offset:2px}
 [hidden]{display:none!important}
 .adp-rev{display:flex;gap:6px;align-items:center;flex-wrap:wrap;border-top:1px dashed var(--line2);padding-top:8px;font-size:13px}.adp-rev.aprovado{opacity:.85}.adp-rev.reprovado b{color:#fca5a5}
@@ -425,10 +426,10 @@ function render(r) {
   <div class="pgrid" id="gDesp">${D.map(d => `<div class="card dsp ach ${RC[d.risco]}" id="dsp_${esc(d.id)}" data-r="${d.risco}" data-c="${esc(d.conta)}" data-t="${d.reter ? 's' : ''}" data-o="${temOS(d) ? 's' : 'n'}" data-v="${Number(d.valor) || 0}">
     <div class="hd"><div><div class="small mut">#${d.id} · ${esc(d.conta)}</div><b>${esc(d.fornecedor)}</b></div><div style="text-align:right"><div class="val">${brl(d.valor)}</div>${d.valor_cupom != null && d.valor_cupom !== d.valor ? `<div class="small" style="color:#fca5a5">cupom ${brl(d.valor_cupom)}</div>` : ''}</div></div>
     <div class="row">${chip(d.risco, RK[d.risco])}${d.reter ? chip('Reter', 'r-alto') : ''}${apFoto(d).filter(a => a.g === 'alta').length ? chip('Foto: alta', 'r-alto') : ''}${chipRev((d.revisoes || {})['*'])}</div>
-    ${miniFotos(d)}
+    ${miniFotos(d)}${blocoParDup(ATUAL.relatorio, d, false)}
     <dl><dt>Documento</dt><dd>${esc(d.data_doc)} ${esc(d.hora_doc || '')} · ${d.recibo_url ? `<a href="${esc(d.recibo_url)}" target="_blank" rel="noopener">recibo em PDF</a>` : esc(d.documento || '')}</dd>
     ${d.data_lanc && d.data_lanc !== d.data_doc ? `<dt>Lançada em</dt><dd>${esc(d.data_lanc)}</dd>` : ''}${d.cidade ? `<dt>Local</dt><dd>${esc(d.cidade)}</dd>` : ''}
-    ${d.itens && d.itens !== d.obs ? `<dt>Itens</dt><dd>${esc(d.itens)}</dd>` : ''}${d.pagamento ? `<dt>Pagamento</dt><dd>${esc(d.pagamento)}</dd>` : ''}${d.placa && d.placa !== '—' ? `<dt>Placa</dt><dd>${esc(d.placa)}</dd>` : ''}<dt>Loja</dt><dd>${esc(d.loja || '—')}</dd>${d.obs ? `<dt>Observação</dt><dd>${esc(d.obs)}</dd>` : ''}</dl>
+    ${d.itens && d.itens !== d.obs ? `<dt>Itens</dt><dd>${esc(d.itens)}</dd>` : ''}${d.pagamento ? `<dt>Pagamento</dt><dd>${esc(d.pagamento)}</dd>` : ''}${(pl => pl ? `<dt>Placa</dt><dd>${esc(fmtPlaca(pl.p))}${pl.fonte !== 'relatório' ? ' <span class="small mut">(' + esc(pl.fonte) + (pl.inc ? ', incompleta' : '') + ')</span>' : pl.prov ? ' <span class="small mut">(provável)</span>' : ''}</dd>` : '')(placaDe(d))}<dt>Loja</dt><dd>${esc(d.loja || '—')}</dd>${d.obs ? `<dt>Observação</dt><dd>${esc(d.obs)}</dd>` : ''}</dl>
     <div class="achd">${esc(d.achado)}${d.reter ? `<br><b style="color:#fca5a5">Retido:</b> ${esc(d.reter)}` : ''}<br><b>Ação:</b> ${esc(d.acao)}</div>
     ${blocoIA(d)}${blocoOS(d)}${barraRevisao(d)}</div>`).join('')}</div>`;
   if (tem.lojas) filtraLojas(); filtraDesp(); preencherFotos($('det'));
