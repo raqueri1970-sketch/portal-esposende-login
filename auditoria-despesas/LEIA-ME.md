@@ -21,9 +21,10 @@ abertas da loja citada na observação; "loja 35" = 935), e a aba de OS mostra *
 transparência) são extraídas no navegador, ligadas à despesa pela posição na página e guardadas no bucket privado
 `aud-despesas-comprovantes` (`{relatório}/{despesa}_{n}.jpg`, só quem audita lê). Cada foto ganha uma impressão digital
 (dHash): a mesma foto em duas despesas, no mesmo relatório ou em outro, vira achado alto.
-**Leitura por IA:** a Edge Function `aud-despesas-ler-comprovante` (Claude com visão) lê a OS escrita à mão, os itens, o
-total, a data e julga se os itens servem para a manutenção da OS (consulta a carteira de OS). Precisa do segredo
-`ANTHROPIC_API_KEY` nas Edge Functions do Supabase; sem ele as fotos aparecem e o botão de leitura fica desligado.
+**Leitura por IA:** a Edge Function `aud-despesas-ler-comprovante` lê a OS escrita à mão, os itens, o total, a data e
+julga se os itens servem para a manutenção da OS (consulta a carteira de OS). Como no bot de Obras: primeiro os modelos
+gratuitos do Google (segredo `GEMINI_API_KEY`) e o Claude (`ANTHROPIC_API_KEY`, pago) só de reserva. Sem nenhum dos dois
+as fotos aparecem e o botão de leitura fica desligado.
 **Almoxarifado:** `aud_almox_itens()` devolve o estoque e as entregas por loja (180 dias) do módulo Almoxarifado; cada
 item lido no cupom é procurado ali (com saldo → "comprado por reembolso, mas o almoxarifado tinha"). Nenhum dado de auditoria fica neste
 repositório (ver `.gitignore`). Ferramentas de geração ficam no repositório `sistema-de-auditoria` (`auditoria-despesas/ferramentas`).

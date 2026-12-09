@@ -8,7 +8,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="leitor-vexpenses.js?v=20261209-2"></script>
 <script src="../rh-apontamentos.js?v=20261209-2"></script>
-<script src="fotos-ia.js?v=20261209-3"></script>
+<script src="fotos-ia.js?v=20261209-4"></script>
 <link rel="stylesheet" href="../obras/obras-contas-pagar/comum.css?v=20261025-15">
 <style>
 /* Auditoria de Despesas: cards por relatório e, dentro dele, um card para cada parte da auditoria */
@@ -75,6 +75,9 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .adp-v{font-weight:800;font-size:16px;font-variant-numeric:tabular-nums}
 .adp-modal{max-width:980px;width:100%;max-height:88vh;overflow:auto}.adp-lin{cursor:pointer}.adp-lin:hover td{background:rgba(59,130,246,.10)}
 .adp-pisca{outline:3px solid var(--pri);outline-offset:2px}
+.adp-rev{display:flex;gap:6px;align-items:center;flex-wrap:wrap;border-top:1px dashed var(--line2);padding-top:8px;font-size:13px}.adp-rev.aprovado{opacity:.85}.adp-rev.reprovado b{color:#fca5a5}
+.adp-ok{border-color:rgba(34,197,94,.5)!important;color:#86efac}.adp-no{border-color:rgba(239,68,68,.5)!important;color:#fca5a5}
+.adp-revc{white-space:nowrap}.adp-revc .btn{margin:1px 2px}.adp-r-aprovado td{opacity:.55}.adp-r-reprovado td:first-child{box-shadow:inset 3px 0 0 var(--bad)}
 @media (max-width:560px){.adp-rel{grid-template-columns:1fr 52px}.adp-rel .adp-st{grid-column:1/-1;grid-row:2}}
 @media (max-width:560px){.tl li{grid-template-columns:44px 1fr}.tl li>span:last-child{grid-column:2}.hbar{grid-template-columns:1fr auto}.hbar .bt{grid-column:1/-1;grid-row:2}}
 @media print{.nav,.row .btn,#vLista,.filtros{display:none!important}body{background:#fff;color:#000}.card{break-inside:avoid}}
@@ -236,9 +239,10 @@ async function importar(files) {
           {aoFoto: async (ft, im) => { const b = await fotoBlob(im); if (b) blobs.set(ft.k, b); }});
         const ex = PAY[p.relatorio];
         if (ex && ex.origem !== 'pdf') { st(i, `#${p.relatorio} já tem auditoria detalhada (.json): mantida`, 'ag'); continue; }
-        // reimportação: mantém OS vinculadas à mão e a leitura por IA (se a foto é a mesma)
+        // reimportação: mantém OS vinculadas à mão, a revisão do auditor e a leitura por IA (se a foto é a mesma)
         if (ex) { const m = new Map((ex.despesas || []).map(d => [String(d.id), d])); p.despesas.forEach(d => { const o = m.get(String(d.id)); if (!o) return;
           if (o.os_manual && o.os_manual.length) d.os_manual = o.os_manual;
+          if (o.revisoes) d.revisoes = o.revisoes;
           if (o.leitura && String(o.fotos_hash || '') === String(d.fotos_hash || '')) d.leitura = o.leitura; }); }
         const env = blobs.size ? await enviarFotos(p, blobs, (n, t) => st(i, `guardando fotos ${n}/${t}…`, 'ag')) : {enviadas: 0, erros: 0};
         await salvarRel(p);
@@ -412,13 +416,13 @@ function render(r) {
     <div><label for="fBq">Buscar</label><input id="fBq" placeholder="fornecedor, placa, loja, OS…" oninput="filtraDesp()"></div><span class="small mut" id="nDesp"></span></div>
   <div class="pgrid" id="gDesp">${D.map(d => `<div class="card dsp ach ${RC[d.risco]}" id="dsp_${esc(d.id)}" data-r="${d.risco}" data-c="${esc(d.conta)}" data-t="${d.reter ? 's' : ''}" data-o="${temOS(d) ? 's' : 'n'}" data-v="${Number(d.valor) || 0}">
     <div class="hd"><div><div class="small mut">#${d.id} · ${esc(d.conta)}</div><b>${esc(d.fornecedor)}</b></div><div style="text-align:right"><div class="val">${brl(d.valor)}</div>${d.valor_cupom != null && d.valor_cupom !== d.valor ? `<div class="small" style="color:#fca5a5">cupom ${brl(d.valor_cupom)}</div>` : ''}</div></div>
-    <div class="row">${chip(d.risco, RK[d.risco])}${d.reter ? chip('Reter', 'r-alto') : ''}${apFoto(d).filter(a => a.g === 'alta').length ? chip('Foto: alta', 'r-alto') : ''}</div>
+    <div class="row">${chip(d.risco, RK[d.risco])}${d.reter ? chip('Reter', 'r-alto') : ''}${apFoto(d).filter(a => a.g === 'alta').length ? chip('Foto: alta', 'r-alto') : ''}${chipRev((d.revisoes || {})['*'])}</div>
     ${miniFotos(d)}
     <dl><dt>Documento</dt><dd>${esc(d.data_doc)} ${esc(d.hora_doc || '')} · ${d.recibo_url ? `<a href="${esc(d.recibo_url)}" target="_blank" rel="noopener">recibo em PDF</a>` : esc(d.documento || '')}</dd>
     ${d.data_lanc && d.data_lanc !== d.data_doc ? `<dt>Lançada em</dt><dd>${esc(d.data_lanc)}</dd>` : ''}${d.cidade ? `<dt>Local</dt><dd>${esc(d.cidade)}</dd>` : ''}
     ${d.itens && d.itens !== d.obs ? `<dt>Itens</dt><dd>${esc(d.itens)}</dd>` : ''}${d.pagamento ? `<dt>Pagamento</dt><dd>${esc(d.pagamento)}</dd>` : ''}${d.placa && d.placa !== '—' ? `<dt>Placa</dt><dd>${esc(d.placa)}</dd>` : ''}<dt>Loja</dt><dd>${esc(d.loja || '—')}</dd>${d.obs ? `<dt>Observação</dt><dd>${esc(d.obs)}</dd>` : ''}</dl>
     <div class="achd">${esc(d.achado)}${d.reter ? `<br><b style="color:#fca5a5">Retido:</b> ${esc(d.reter)}` : ''}<br><b>Ação:</b> ${esc(d.acao)}</div>
-    ${blocoIA(d)}${blocoOS(d)}</div>`).join('')}</div>`;
+    ${blocoIA(d)}${blocoOS(d)}${barraRevisao(d)}</div>`).join('')}</div>`;
   if (tem.lojas) filtraLojas(); filtraDesp(); preencherFotos($('det'));
 }
 function filtraAch() { const v = $('fAch').value; document.querySelectorAll('#gAch > div').forEach(e => e.hidden = !!v && e.dataset.r !== v); }

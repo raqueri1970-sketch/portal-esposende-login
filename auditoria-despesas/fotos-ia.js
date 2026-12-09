@@ -90,6 +90,8 @@ async function lerFoto(rel, id) {
 }
 // Traduz os erros da conta da IA para o que o usuário precisa fazer.
 function erroIA(m) {
+  if (/cota gratuita do google esgotada/i.test(m)) return 'a cota gratuita do Google acabou por hoje em todos os modelos. As fotos que faltam podem ser lidas amanhã (a cota volta sozinha).';
+  if (/GEMINI_API_KEY recusada/i.test(m)) return 'a chave GEMINI_API_KEY cadastrada no Supabase foi recusada pelo Google. Gere outra em aistudio.google.com/apikey e troque em Edge Functions → Secrets.';
   if (/credit balance|billing|purchase credits/i.test(m)) return 'a conta da IA está sem créditos. Compre créditos em console.anthropic.com → Plans & Billing e tente de novo.';
   if (/x-api-key|invalid.*api.?key|authentication_error|\b401\b/i.test(m)) return 'a chave ANTHROPIC_API_KEY cadastrada no Supabase é inválida. Gere uma nova em console.anthropic.com e troque em Edge Functions → Secrets.';
   if (/rate.?limit|\b429\b|overloaded|\b529\b/i.test(m)) return 'a IA está ocupada no momento; aguarde um minuto e tente de novo.';
@@ -126,7 +128,7 @@ async function lerTodas() {
   await emLotes(D, 3, async d => {
     if (LENDO.parar) return;
     try { d.leitura = await lerFoto(rel, d.id); }
-    catch (e) { LENDO.erros++; LENDO.erro = erroIA(e.message); if (/chave|ANTHROPIC|permiss|sem_permissao|ia_nao|credit|billing|api.?key|authentication|\b40[13]\b/i.test(e.message)) LENDO.parar = true; }
+    catch (e) { LENDO.erros++; LENDO.erro = erroIA(e.message); if (/chave|ANTHROPIC|permiss|sem_permissao|ia_nao|credit|billing|api.?key|authentication|\b40[13]\b/i.test(e.message)) LENDO.parar = true; else if (/cota gratuita|GEMINI_API_KEY recusada/i.test(e.message)) LENDO.parar = true; }
     LENDO.feitas++; progresso();
     if (LENDO.feitas % 3 === 0) salvarDepois(rel);
   });
@@ -140,7 +142,7 @@ function botaoLerTodas(p) {
   const D = p.despesas || [], com = D.filter(d => (d.fotos_paths || []).length), lidas = com.filter(d => d.leitura).length, falta = com.length - lidas;
   if (!com.length) return D.some(d => d.fotos) ? `<span class="small mut">Fotos ainda não guardadas: importe o PDF de novo.</span>` : '';
   const off = !(IA && IA.ia);
-  return `<button class="btn ${falta ? 'b-pri' : ''}" id="adpLerTodas" ${off || !falta ? 'disabled' : ''} title="${off ? 'A leitura por IA ainda não foi ligada no Supabase (falta cadastrar a chave ANTHROPIC_API_KEY).' : 'Lê a OS escrita, os itens, o total e a coerência com a manutenção'}" onclick="lerTodas()">${LENDO && LENDO.rel === ATUAL.relatorio ? `Lendo ${LENDO.feitas}/${LENDO.total}… (parar)` : falta ? `🔎 Ler ${falta} foto(s) com IA` : '✓ Fotos lidas'}</button><span class="small mut">${lidas} de ${com.length} lidas</span>`;
+  return `<button class="btn ${falta ? 'b-pri' : ''}" id="adpLerTodas" ${off || !falta ? 'disabled' : ''} title="${off ? 'A leitura por IA ainda não foi ligada no Supabase (falta cadastrar a chave gratuita GEMINI_API_KEY).' : 'Lê a OS escrita, os itens, o total e a coerência com a manutenção'}" onclick="lerTodas()">${LENDO && LENDO.rel === ATUAL.relatorio ? `Lendo ${LENDO.feitas}/${LENDO.total}… (parar)` : falta ? `🔎 Ler ${falta} foto(s) com IA` : '✓ Fotos lidas'}</button><span class="small mut">${lidas} de ${com.length} lidas</span>`;
 }
 
 // ===================== 3. almoxarifado =====================
@@ -221,7 +223,7 @@ function blocoIA(d) {
   if (!(d.fotos_paths || []).length) return '';
   if (!L) {
     const off = !(IA && IA.ia);
-    return `<div class="adp-ia adp-ia0"><button class="btn adp-mini" ${off ? 'disabled title="A leitura por IA ainda não foi ligada no Supabase (falta cadastrar a chave ANTHROPIC_API_KEY)."' : ''} onclick="lerUma('${id}', this)">🔎 Ler foto com IA</button><span class="small mut">OS escrita, itens, total e coerência com a manutenção</span></div>`;
+    return `<div class="adp-ia adp-ia0"><button class="btn adp-mini" ${off ? 'disabled title="A leitura por IA ainda não foi ligada no Supabase (falta cadastrar a chave gratuita GEMINI_API_KEY)."' : ''} onclick="lerUma('${id}', this)">🔎 Ler foto com IA</button><span class="small mut">OS escrita, itens, total e coerência com a manutenção</span></div>`;
   }
   const co = L.coerencia || {}, ap = apFoto(d), osI = L.os_info || {};
   const osChips = (L.os_escritas || []).map(o => { const x = osI[String(o.numero).replace(/\D/g, '')]; return chip('OS ' + o.numero + (o.onde === 'manuscrito' ? ' ✍' : '') + (o.confianca === 'baixa' ? ' ?' : ''), x && typeof x === 'object' ? 'r-baixo' : 'st') + (x && typeof x === 'object' ? ` <span class="small mut">${esc(x.servico)} · ${esc((x.reclamacao || '').slice(0, 80))}</span>` : ''); }).join(' ');
@@ -267,7 +269,65 @@ const RECF = {ilegivel: 'Pedir foto legível ou a 2ª via do cupom.', total_maio
   sem_leitura: 'Ler as fotos com IA para conferir OS, itens e coerência.', sem_os: 'Exigir o nº da OS em toda compra de manutenção.'};
 const PESO = {alta: 3, media: 2, atencao: 1};
 
-let PF = {rel: '', loja: '', g: '', todos: false}; // filtros do painel
+let PF = {rel: '', loja: '', g: '', todos: false, rev: false}; // filtros do painel (rev: mostrar também os aprovados)
+
+// ---------- revisão do auditor ----------
+// d.revisoes = {chave: {s: 'aprovado'|'reprovado', por, em, obs}}. chave = id do apontamento ('r:regra', 'f:tipo')
+// ou '*' (a despesa inteira, botão no card). Aprovado = apurado e aceito: sai dos apontamentos, da fila e do retido.
+// Reprovado = irregularidade confirmada: continua aparecendo, marcado em vermelho.
+let EU = '';
+const revDe = (d, k) => (d.revisoes || {})[k] || (k !== '*' && (d.revisoes || {})['*']) || null;
+const aprovado = (d, k) => (revDe(d, k) || {}).s === 'aprovado';
+const REVTXT = {aprovado: ['Aprovado', 'r-baixo'], reprovado: ['Reprovado', 'r-alto']};
+function chipRev(r) { if (!r) return ''; const [t, c] = REVTXT[r.s] || ['', 'st']; return `<span class="chip ${c}" title="${esc((r.por || '') + ' · ' + (r.em ? new Date(r.em).toLocaleString('pt-BR') : '') + (r.obs ? ' · ' + r.obs : ''))}">${t}</span>`; }
+// Todos os apontamentos de uma despesa (regras do PDF + leitura das fotos), já sem os aprovados
+function apsDaDespesa(d, comAprovados = false) {
+  const out = [], vistos = new Set();
+  const add = (id, g, t, rec, txt, R) => { if (vistos.has(id)) return; vistos.add(id); if (!comAprovados && aprovado(d, id)) return; out.push({id, g, t, rec, txt, R, rev: revDe(d, id)}); };
+  (d.regras || []).forEach(rg => { const m = REGRA[rg] || [d.risco === 'Alto' ? 'alta' : d.risco === 'Médio' ? 'media' : 'atencao', rg, d.acao]; add('r:' + rg, m[0], m[1], m[2], d.achado, Number(d.valor) || 0); });
+  apFoto(d).forEach(a => add('f:' + a.k, a.g, a.t, RECF[a.k] || '', a.txt, a.R));
+  if ((d.fotos_paths || []).length && !d.leitura) add('f:sem_leitura', 'atencao', 'Fotos ainda não lidas pela IA', RECF.sem_leitura, 'aguardando leitura', 0);
+  if (!osNums(d).length && !osDaFoto(d).length && !/combust|estacion|taxi|uber|aliment|hosped/i.test(d.conta || '') && d.valor > 0) add('f:sem_os', 'atencao', 'Compra sem número de OS', RECF.sem_os, 'nem na observação, nem na foto, nem vinculada', Number(d.valor) || 0);
+  return out;
+}
+const pior = d => Math.max(0, ...apsDaDespesa(d).map(a => PESO[a.g]));
+let AP_ABERTO = null; // id do apontamento aberto no quadro, para reabrir depois de revisar
+async function revisar(rel, id, k, s, ev) {
+  if (ev) ev.stopPropagation();
+  const p = PAY[rel], d = p && (p.despesas || []).find(x => String(x.id) === String(id));
+  if (!d) return;
+  let obs = '';
+  if (s === 'reprovado') { obs = prompt('Reprovar: qual a irregularidade? (opcional, fica registrado)', ''); if (obs === null) return; }
+  if (!EU) { try { EU = (await sb.auth.getUser()).data.user.email || ''; } catch (e) { EU = ''; } }
+  d.revisoes = {...(d.revisoes || {})};
+  if (s) d.revisoes[k] = {s, por: EU, em: new Date().toISOString(), obs: String(obs || '').trim()};
+  else delete d.revisoes[k];
+  await salvarDepois(rel);
+  toast(s === 'aprovado' ? `Despesa #${id} aprovada${k === '*' ? '' : ' neste apontamento'}: sai dos apontamentos.` : s === 'reprovado' ? `Despesa #${id} reprovada: irregularidade confirmada.` : `Revisão da despesa #${id} desfeita.`);
+  redesenhar();
+  if (AP_ABERTO && $('adpMod') && $('adpMod').classList.contains('on')) {
+    const a = apontamentosPainel(despesasPainel()).find(x => x.id === AP_ABERTO);
+    if (a) abrirApontamento(a); else { $('adpMod').classList.remove('on'); toast('Todas as despesas deste apontamento foram revisadas.'); }
+  }
+}
+async function aprovarTodas(ev) {
+  if (ev) ev.stopPropagation();
+  const a = apontamentosPainel(despesasPainel()).find(x => x.id === AP_ABERTO); if (!a) return;
+  const pend = a.itens.filter(i => !i.rev);
+  if (!pend.length || !confirm(`Aprovar as ${pend.length} despesa(s) pendentes de “${a.t}”? Elas saem dos apontamentos.`)) return;
+  if (!EU) { try { EU = (await sb.auth.getUser()).data.user.email || ''; } catch (e) { EU = ''; } }
+  const rels = new Set();
+  pend.forEach(i => { i.d.revisoes = {...(i.d.revisoes || {}), [a.id]: {s: 'aprovado', por: EU, em: new Date().toISOString(), obs: ''}}; rels.add(i.rel); });
+  await Promise.all([...rels].map(salvarDepois));
+  toast(`${pend.length} despesa(s) aprovadas.`); $('adpMod').classList.remove('on'); redesenhar();
+}
+// Barra de revisão no card da despesa (vale para todos os apontamentos dela)
+function barraRevisao(d) {
+  const rel = ATUAL && ATUAL.relatorio, r = (d.revisoes || {})['*'], id = esc(d.id);
+  const parc = Object.entries(d.revisoes || {}).filter(([k]) => k !== '*');
+  return `<div class="adp-rev${r ? ' ' + r.s : ''}"><b>Revisão</b> ${r ? chipRev(r) + `<span class="small mut">${esc(r.por || '')} · ${r.em ? new Date(r.em).toLocaleDateString('pt-BR') : ''}${r.obs ? ' · ' + esc(r.obs) : ''}</span><button class="btn adp-mini" onclick="revisar('${esc(rel)}','${id}','*',null,event)">desfazer</button>`
+    : `<button class="btn adp-mini adp-ok" onclick="revisar('${esc(rel)}','${id}','*','aprovado',event)">✓ Aprovar</button><button class="btn adp-mini adp-no" onclick="revisar('${esc(rel)}','${id}','*','reprovado',event)">✗ Reprovar</button>${parc.length ? `<span class="small mut">${parc.filter(([, v]) => v.s === 'aprovado').length} apontamento(s) aprovado(s), ${parc.filter(([, v]) => v.s === 'reprovado').length} reprovado(s)</span>` : '<span class="small mut">pendente</span>'}`}</div>`;
+}
 function despesasPainel() {
   const out = [];
   for (const r of LISTA) {
@@ -278,29 +338,30 @@ function despesasPainel() {
 }
 function apontamentosPainel(base) {
   const G = {};
-  const por = (k, g, t, rec, x, txt, R) => { const a = G[k] ||= {id: k, g, t, rec, n: 0, R: 0, itens: [], rels: new Set()}; if (PESO[g] > PESO[a.g]) a.g = g; a.n++; a.R += R; a.itens.push({rel: x.r.relatorio, d: x.d, txt}); a.rels.add(x.r.relatorio); };
-  for (const x of base) {
-    const d = x.d;
-    (d.regras || []).forEach(rg => { const m = REGRA[rg] || [d.risco === 'Alto' ? 'alta' : d.risco === 'Médio' ? 'media' : 'atencao', rg, d.acao]; por('r:' + rg, m[0], m[1], m[2], x, d.achado, Number(d.valor) || 0); });
-    const vistos = new Set();
-    apFoto(d).forEach(a => { if (vistos.has(a.k)) return; vistos.add(a.k); por('f:' + a.k, a.g, a.t, RECF[a.k] || '', x, a.txt, a.R); });
-    if ((d.fotos_paths || []).length && !d.leitura) por('f:sem_leitura', 'atencao', 'Fotos ainda não lidas pela IA', RECF.sem_leitura, x, 'aguardando leitura', 0);
-    if (!osNums(d).length && !osDaFoto(d).length && !/combust|estacion|taxi|uber|aliment|hosped/i.test(d.conta || '') && d.valor > 0) por('f:sem_os', 'atencao', 'Compra sem número de OS', RECF.sem_os, x, 'nem na observação, nem na foto, nem vinculada', Number(d.valor) || 0);
-  }
+  for (const x of base) apsDaDespesa(x.d, PF.rev).forEach(ap => {
+    const a = G[ap.id] ||= {id: ap.id, g: ap.g, t: ap.t, rec: ap.rec, n: 0, R: 0, itens: [], rels: new Set()};
+    if (PESO[ap.g] > PESO[a.g]) a.g = ap.g;
+    a.n++; if ((ap.rev || {}).s !== 'aprovado') a.R += ap.R; a.itens.push({rel: x.r.relatorio, d: x.d, txt: ap.txt, rev: ap.rev}); a.rels.add(x.r.relatorio);
+  });
   // atenção é para conferir, não é perda: não entra no impacto em R$ (senão soma mais que o total auditado)
   return Object.values(G).map(a => ({id: a.id, g: a.g, t: a.t, n: a.n, u: 'despesa(s)', R: a.g === 'atencao' ? 0 : Math.round(a.R * 100) / 100, rec: a.rec,
-    d: `${a.n} despesa(s) em ${a.rels.size} relatório(s); maior: #${a.itens.slice().sort((p, q) => q.d.valor - p.d.valor)[0].d.id} de ${brl(Math.max(...a.itens.map(i => i.d.valor)))}.`,
+    d: `${a.n} despesa(s) em ${a.rels.size} relatório(s)${a.itens.some(i => i.rev) ? ` (${a.itens.filter(i => (i.rev || {}).s === 'reprovado').length} reprovada(s), ${a.itens.filter(i => (i.rev || {}).s === 'aprovado').length} aprovada(s))` : ''}; maior: #${a.itens.slice().sort((p, q) => q.d.valor - p.d.valor)[0].d.id} de ${brl(Math.max(...a.itens.map(i => i.d.valor)))}.`,
     itens: a.itens, abrir: abrirApontamento}))
     .filter(a => !PF.g || a.g === PF.g);
 }
 function abrirApontamento(a) {
   let m = $('adpMod');
   if (!m) { m = document.createElement('div'); m.id = 'adpMod'; m.className = 'adp-lb'; m.addEventListener('click', e => { if (e.target === m) m.classList.remove('on'); }); document.body.appendChild(m); }
-  const it = a.itens.slice().sort((p, q) => q.d.valor - p.d.valor);
-  m.innerHTML = `<div class="card adp-modal"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(a.t)}</h3><button class="btn" onclick="$('adpMod').classList.remove('on')">✕</button></div>
+  AP_ABERTO = a.id;
+  const it = a.itens.slice().sort((p, q) => (p.rev ? 1 : 0) - (q.rev ? 1 : 0) || q.d.valor - p.d.valor), pend = it.filter(i => !i.rev).length;
+  const k = esc(a.id);
+  m.innerHTML = `<div class="card adp-modal"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(a.t)}</h3><span class="row">${pend > 1 ? `<button class="btn adp-ok" onclick="aprovarTodas(event)">✓ Aprovar todas (${pend})</button>` : ''}<button class="btn" onclick="$('adpMod').classList.remove('on')">✕</button></span></div>
     <div class="small mut" style="margin:6px 0 10px">${esc(a.d)} → ${esc(a.rec)}</div>
-    <div class="tw"><table><thead><tr><th>Relatório</th><th>Despesa</th><th>Fornecedor</th><th>Loja</th><th class="n">Valor</th><th>Por quê</th></tr></thead><tbody>
-    ${it.map(i => `<tr class="adp-lin" onclick="irPara('${esc(i.rel)}','${esc(i.d.id)}')"><td>#${esc(i.rel)}</td><td>#${esc(i.d.id)}</td><td>${esc(i.d.fornecedor)}</td><td>${esc(i.d.loja || '—')}</td><td class="n">${brl(i.d.valor)}</td><td class="small">${esc(String(i.txt || '').slice(0, 160))}</td></tr>`).join('')}</tbody></table></div></div>`;
+    <div class="tw"><table><thead><tr><th>Relatório</th><th>Despesa</th><th>Fornecedor</th><th>Loja</th><th class="n">Valor</th><th>Por quê</th><th>Revisão</th></tr></thead><tbody>
+    ${it.map(i => { const r = esc(i.rel), id = esc(i.d.id); return `<tr class="adp-lin${i.rev ? ' adp-r-' + i.rev.s : ''}" onclick="irPara('${r}','${id}')"><td>#${r}</td><td>#${id}</td><td>${esc(i.d.fornecedor)}</td><td>${esc(i.d.loja || '—')}</td><td class="n">${brl(i.d.valor)}</td><td class="small">${esc(String(i.txt || '').slice(0, 160))}</td>
+      <td class="adp-revc">${i.rev ? `${chipRev(i.rev)}${i.rev.obs ? `<div class="small mut">${esc(i.rev.obs)}</div>` : ''}<button class="btn adp-mini" onclick="revisar('${r}','${id}','${(i.d.revisoes || {})[a.id] ? k : '*'}',null,event)">desfazer</button>`
+        : `<button class="btn adp-mini adp-ok" title="Apurado e aceito: sai dos apontamentos" onclick="revisar('${r}','${id}','${k}','aprovado',event)">✓ Aprovar</button><button class="btn adp-mini adp-no" title="Irregularidade confirmada" onclick="revisar('${r}','${id}','${k}','reprovado',event)">✗ Reprovar</button>`}</td></tr>`; }).join('')}</tbody></table></div>
+    <div class="small mut" style="margin-top:8px">Clique na linha para ver a despesa e a foto. <b>Aprovar</b> = apurado e aceito (sai deste apontamento). <b>Reprovar</b> = irregularidade confirmada (continua aparecendo, em vermelho).</div></div>`;
   m.classList.add('on');
 }
 function irPara(rel, id) {
@@ -315,7 +376,9 @@ function renderPainel() {
   if (!LISTA.length) { el.innerHTML = '<div class="card vazio" style="margin-top:16px">Nenhum relatório ainda. Arraste os PDFs do VExpenses no quadro acima.</div>'; return; }
   const base = despesasPainel(), D = base.map(x => x.d);
   const aps = RHAp.ordenar(apontamentosPainel(base));
-  const tot = D.reduce((s, d) => s + Number(d.valor || 0), 0), ret = D.filter(d => d.reter).reduce((s, d) => s + Number(d.valor || 0), 0);
+  const tot = D.reduce((s, d) => s + Number(d.valor || 0), 0), ret = D.filter(d => d.reter && !aprovado(d, '*')).reduce((s, d) => s + Number(d.valor || 0), 0);
+  const revs = D.flatMap(d => Object.values(d.revisoes || {})), nAp = revs.filter(r => r.s === 'aprovado').length, nRp = revs.filter(r => r.s === 'reprovado').length;
+  const pendentes = D.filter(d => apsDaDespesa(d).some(a => a.g !== 'atencao' && !a.rev)).length;
   const comFoto = D.filter(d => (d.fotos_paths || []).length), lidas = comFoto.filter(d => d.leitura);
   const comOS = D.filter(d => osNums(d).length || osDaFoto(d).length).length;
   const coer = {coerente: 0, parcial: 0, incoerente: 0, sem_referencia: 0}; lidas.forEach(d => { const v = (d.leitura.coerencia || {}).veredito; if (v in coer) coer[v]++; });
@@ -327,15 +390,16 @@ function renderPainel() {
   // gravidade por relatório e valor em apontamento por loja
   const porRel = {}, porLoja = {};
   base.forEach(x => {
-    const g = Math.max(0, ...(x.d.regras || []).map(rg => PESO[(REGRA[rg] || ['atencao'])[0]]), ...apFoto(x.d).map(a => PESO[a.g]));
+    const g = pior(x.d);
     const pr = porRel[x.r.relatorio] ||= {alta: 0, media: 0, atencao: 0, ok: 0, r: x.r};
     pr[g === 3 ? 'alta' : g === 2 ? 'media' : g === 1 ? 'atencao' : 'ok']++;
     if (g >= 2) { const k = String(x.n || 0), l = porLoja[k] ||= {k, nome: x.n ? 'Loja ' + String(x.n).padStart(2, '0') : 'Sem loja', v: 0, q: 0}; l.v += Number(x.d.valor) || 0; l.q++; }
   });
   const semLoja = porLoja['0'], lojasTop = Object.values(porLoja).filter(l => l.k !== '0').sort((a, b) => b.v - a.v).slice(0, 10), mxL = Math.max(1, ...lojasTop.map(l => l.v));
-  const fila = base.map(x => { const ap = apFoto(x.d), g = Math.max(0, ...(x.d.regras || []).map(rg => PESO[(REGRA[rg] || ['atencao'])[0]]), ...ap.map(a => PESO[a.g]));
-    return {...x, g, sc: g * 1e7 + (x.d.reter ? 5e6 : 0) + Number(x.d.valor || 0), motivo: [...ap.filter(a => PESO[a.g] === g).map(a => a.t), ...(x.d.regras || []).filter(rg => PESO[(REGRA[rg] || ['atencao'])[0]] === g).map(rg => (REGRA[rg] || [0, rg])[1])][0] || ''}; })
-    .filter(x => x.g >= 2).sort((a, b) => b.sc - a.sc).slice(0, 12);
+  // fila: só o que ainda não foi revisado (reprovado já está decidido; aprovado saiu)
+  const fila = base.map(x => { const ap = apsDaDespesa(x.d).filter(a => !a.rev), g = Math.max(0, ...ap.map(a => PESO[a.g]));
+    return {...x, g, sc: g * 1e7 + (x.d.reter ? 5e6 : 0) + Number(x.d.valor || 0), motivo: (ap.find(a => PESO[a.g] === g) || {}).t || ''}; })
+    .filter(x => x.g >= 2 && !(x.d.revisoes || {})['*']).sort((a, b) => b.sc - a.sc).slice(0, 12);
   const lojasSel = [...new Set(LISTA.flatMap(r => (r.payload.despesas || []).map(d => numLoja(d) || 0)))].sort((a, b) => a - b);
   const seg = (o, k, c) => o[k] ? `<i class="${c}" style="flex:${o[k]}" title="${o[k]} ${k}"></i>` : '';
   el.innerHTML = `
@@ -343,7 +407,8 @@ function renderPainel() {
     <div><label for="pfRel">Relatório</label><select id="pfRel" onchange="PF.rel=this.value;renderPainel()"><option value="">Todos (${LISTA.length})</option>${ordem.slice().reverse().map(r => `<option value="${esc(r.relatorio)}"${PF.rel === r.relatorio ? ' selected' : ''}>#${esc(r.relatorio)} · ${dBR(r.periodo_fim)} · ${brl(r.total)}</option>`).join('')}</select></div>
     <div><label for="pfLoja">Loja</label><select id="pfLoja" onchange="PF.loja=this.value;renderPainel()"><option value="">Todas</option>${lojasSel.map(n => `<option value="${n}"${PF.loja === String(n) ? ' selected' : ''}>${n ? 'Loja ' + String(n).padStart(2, '0') : 'Sem loja'}</option>`).join('')}</select></div>
     <div><label for="pfG">Gravidade</label><select id="pfG" onchange="PF.g=this.value;renderPainel()"><option value="">Todas</option>${['alta', 'media', 'atencao'].map(g => `<option value="${g}"${PF.g === g ? ' selected' : ''}>${GTXT[g]}</option>`).join('')}</select></div>
-    ${PF.rel || PF.loja || PF.g ? `<button class="btn" onclick="PF={rel:'',loja:'',g:'',todos:false};renderPainel()">Limpar filtros</button>` : ''}
+    <label class="small" style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" ${PF.rev ? 'checked' : ''} onchange="PF.rev=this.checked;renderPainel()"> mostrar aprovados${nAp ? ` (${nAp})` : ''}</label>
+    ${PF.rel || PF.loja || PF.g ? `<button class="btn" onclick="PF={rel:'',loja:'',g:'',todos:false,rev:PF.rev};renderPainel()">Limpar filtros</button>` : ''}
     <span class="small mut">${D.length} despesas · ${brl(tot)}${IA && !IA.ia ? ' · leitura por IA desligada (falta a chave no Supabase)' : ''}${ALMOX && ALMOX.atualizado ? ' · almoxarifado de ' + dBR(ALMOX.atualizado) : ''}</span>
   </div>
   <div id="adpAp">${RHAp.bloco(aps, {aberto: true, lim: PF.todos ? 999 : 8, titulo: 'Apontamentos de auditoria — reembolsos de facilities', nota: 'gerados das despesas, das fotos lidas por IA, da carteira de OS e do almoxarifado; clique num achado para ver as despesas. Achado é indício para apurar, não conclusão.'})}
@@ -351,6 +416,7 @@ function renderPainel() {
   <div class="grid">
     <div class="card kpi t-vermelho"><div class="l">Reter até comprovar</div><div class="v">${brl(ret)}</div><div class="n">${tot ? nf(ret / tot * 100, 1) + '% de ' + brl(tot) : '—'}${comp ? '<br>' + comp : ''}</div></div>
     <div class="card kpi t-laranja clic" onclick="filtroPainel('g','alta')"><div class="l">Apontamentos de gravidade alta</div><div class="v">${aps.filter(a => a.g === 'alta').reduce((s, a) => s + a.n, 0)}</div><div class="n">${brl(aps.filter(a => a.g === 'alta').reduce((s, a) => s + a.R, 0))} envolvidos · <b>clique para filtrar</b></div></div>
+    <div class="card kpi ${pendentes ? 't-laranja' : 't-verde'} clic" onclick="PF.rev=!PF.rev;renderPainel()"><div class="l">Revisão do auditor</div><div class="v">${pendentes} pendente(s)</div><div class="n">${nAp} aprovado(s) · ${nRp} reprovado(s) · <b>clique para ${PF.rev ? 'esconder' : 'ver'} os aprovados</b></div></div>
     <div class="card kpi t-azul"><div class="l">Fotos lidas pela IA</div><div class="v">${lidas.length} de ${comFoto.length}</div><div class="n">${comFoto.length < D.length ? (D.length - comFoto.length) + ' despesa(s) sem foto guardada' : 'todas as despesas com foto guardada'}</div></div>
     <div class="card kpi ${comOS < D.length / 2 ? 't-laranja' : 't-verde'}"><div class="l">Despesas com OS</div><div class="v">${comOS} de ${D.length}</div><div class="n">pela observação, pela foto ou vinculada</div></div>
     <div class="card kpi ${coer.incoerente ? 't-vermelho' : 't-verde'}"><div class="l">Compras × manutenção</div><div class="v">${lidas.length ? nf(coer.coerente / lidas.length * 100, 0) + '%' : '—'}</div><div class="n">${lidas.length ? `coerentes · ${coer.parcial} em parte · ${coer.incoerente} incoerentes` : 'aguardando a leitura das fotos'}</div></div>
@@ -368,7 +434,7 @@ function renderPainel() {
     <div class="card"><h3>As compras servem para a manutenção?</h3><div class="small mut" style="margin-bottom:8px">Itens do cupom × serviço/reclamação da OS (ou a observação, quando não há OS).</div>
       ${lidas.length ? `<div class="adp-st adp-big">${seg(coer, 'coerente', 'g-o')}${seg(coer, 'parcial', 'g-m')}${seg(coer, 'incoerente', 'g-a')}${seg(coer, 'sem_referencia', 'g-t')}</div>
       <div class="adp-leg"><span><i class="g-o"></i>coerente ${coer.coerente}</span><span><i class="g-m"></i>em parte ${coer.parcial}</span><span><i class="g-a"></i>incoerente ${coer.incoerente}</span><span><i class="g-t"></i>sem OS ${coer.sem_referencia}</span></div>`
-      : `<div class="small mut">${IA && IA.ia ? 'Abra um relatório e use “Ler fotos com IA”.' : 'A leitura por IA ainda não foi ligada no Supabase: falta cadastrar a chave ANTHROPIC_API_KEY nas Edge Functions. As fotos já aparecem em cada despesa.'}</div>`}</div>
+      : `<div class="small mut">${IA && IA.ia ? 'Abra um relatório e use “Ler fotos com IA”.' : 'A leitura por IA ainda não foi ligada no Supabase: falta cadastrar a chave gratuita GEMINI_API_KEY nas Edge Functions. As fotos já aparecem em cada despesa.'}</div>`}</div>
     <div class="card"><h3>Comprado por reembolso, mas o almoxarifado tinha</h3>
       ${alm.length ? `<div class="tw" style="max-height:300px"><table><thead><tr><th>Item do cupom</th><th>Loja</th><th class="n">Pago</th><th>No almoxarifado</th></tr></thead><tbody>${alm.sort((a, b) => b.a.R - a.a.R).slice(0, 40).map(x => `<tr class="adp-lin" onclick="irPara('${esc(x.r.relatorio)}','${esc(x.d.id)}')"><td>${esc(x.a.txt.split(' → ')[0])}</td><td>${esc(x.d.loja || '—')}</td><td class="n">${brl(x.a.R)}</td><td class="small">${esc(x.a.txt.split(' → ')[1] || '')}</td></tr>`).join('')}</tbody></table></div>`
       : `<div class="small mut">${lidas.length ? 'Nenhum item lido nas fotos existe com saldo no almoxarifado.' : 'Aparece depois da leitura das fotos: cada item do cupom é procurado no estoque do almoxarifado.'}</div>`}</div>
@@ -377,7 +443,8 @@ function renderPainel() {
   <div class="pgrid">${fila.length ? fila.map(x => `<div class="card adp-fila ${x.g === 3 ? 'alta' : 'media'}" onclick="irPara('${esc(x.r.relatorio)}','${esc(x.d.id)}')" tabindex="0" onkeydown="if(event.key==='Enter')this.click()">
       ${(x.d.fotos_paths || [])[0] ? `<img data-foto="${esc(x.d.fotos_paths[0])}" alt="Comprovante da despesa #${esc(x.d.id)}" loading="lazy">` : '<div class="adp-sem">sem foto</div>'}
       <div><div class="small mut">#${esc(x.r.relatorio)} · #${esc(x.d.id)} · ${esc(x.d.data_doc)}</div><b>${esc(x.d.fornecedor)}</b><div class="adp-v">${brl(x.d.valor)}</div>
-      <div>${chip(x.g === 3 ? 'Alta' : 'Média', x.g === 3 ? 'r-alto' : 'r-medio')} <span class="small">${esc(x.motivo)}</span></div><div class="small mut">${esc(x.d.loja || '—')}</div></div></div>`).join('') : '<div class="card vazio">Nenhuma despesa com apontamento alto ou médio neste filtro.</div>'}</div>`;
+      <div>${chip(x.g === 3 ? 'Alta' : 'Média', x.g === 3 ? 'r-alto' : 'r-medio')} <span class="small">${esc(x.motivo)}</span></div><div class="small mut">${esc(x.d.loja || '—')}</div>
+      <div class="row" style="margin-top:6px"><button class="btn adp-mini adp-ok" onclick="revisar('${esc(x.r.relatorio)}','${esc(x.d.id)}','*','aprovado',event)">✓ Aprovar</button><button class="btn adp-mini adp-no" onclick="revisar('${esc(x.r.relatorio)}','${esc(x.d.id)}','*','reprovado',event)">✗ Reprovar</button></div></div></div>`).join('') : '<div class="card vazio">Nenhuma despesa pendente de revisão com apontamento alto ou médio neste filtro.</div>'}</div>`;
   RHAp.ligar($('adpAp'), aps);
   preencherFotos(el);
 }
