@@ -1,8 +1,11 @@
 # Auditoria de Despesas e OS
 
 Tela aberta pelo card **Auditoria de Despesas e OS** do Portal e pelo item do mesmo nome no menu **Auditoria**
-(`auditoria-despesas-patch.js`). Duas abas:
+(`auditoria-despesas-patch.js`). Três abas:
 
+- **⚑ Painel** — primeiro os **apontamentos de auditoria** (componente comum `rh-apontamentos.js`, recolhível, clique abre
+  as despesas que compõem o achado), depois indicadores, onde estão os apontamentos (por relatório e por loja, clicáveis
+  para filtrar), compras × manutenção, itens comprados por reembolso que o almoxarifado tinha e a fila de auditoria.
 - **Relatórios de despesas** — cada relatório de reembolso auditado cupom a cupom: retenções, duplicidades, combustível ×
   agenda das OS, custo de ida do CD a cada loja, médias e plano de redução.
 - **Ordens de serviço** — carteira do Globalthings (abertas × fechadas): custo previsto por OS, alertas de controle,
@@ -12,5 +15,15 @@ Dados no Supabase (`aud_despesas_relatorios`, `aud_os_carteira`), com acesso só
 diretoria. Entram pelo botão **Importar arquivos** (ou arrastando para a tela), vários de uma vez: o **PDF do VExpenses**
 ("Despesas por Usuários"), lido no navegador por `leitor-vexpenses.js` com auditoria automática, ou o `.json` gerado na
 auditoria detalhada (que o PDF não sobrescreve). Cada despesa pode ser ligada a uma OS (nº digitado ou "é esta" entre as OS
-abertas da loja citada na observação; "loja 35" = 935), e a aba de OS mostra **Requisições × OS**. Nenhum dado de auditoria fica neste
+abertas da loja citada na observação; "loja 35" = 935), e a aba de OS mostra **Requisições × OS**.
+
+**Fotos dos comprovantes:** na importação do PDF as fotos (imagens RGB sem transparência; molduras do layout têm
+transparência) são extraídas no navegador, ligadas à despesa pela posição na página e guardadas no bucket privado
+`aud-despesas-comprovantes` (`{relatório}/{despesa}_{n}.jpg`, só quem audita lê). Cada foto ganha uma impressão digital
+(dHash): a mesma foto em duas despesas, no mesmo relatório ou em outro, vira achado alto.
+**Leitura por IA:** a Edge Function `aud-despesas-ler-comprovante` (Claude com visão) lê a OS escrita à mão, os itens, o
+total, a data e julga se os itens servem para a manutenção da OS (consulta a carteira de OS). Precisa do segredo
+`ANTHROPIC_API_KEY` nas Edge Functions do Supabase; sem ele as fotos aparecem e o botão de leitura fica desligado.
+**Almoxarifado:** `aud_almox_itens()` devolve o estoque e as entregas por loja (180 dias) do módulo Almoxarifado; cada
+item lido no cupom é procurado ali (com saldo → "comprado por reembolso, mas o almoxarifado tinha"). Nenhum dado de auditoria fica neste
 repositório (ver `.gitignore`). Ferramentas de geração ficam no repositório `sistema-de-auditoria` (`auditoria-despesas/ferramentas`).

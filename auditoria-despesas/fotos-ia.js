@@ -1,0 +1,376 @@
+// Auditoria de Despesas — fotos dos comprovantes, leitura das fotos por IA, cruzamento com o almoxarifado
+// e o painel de apontamentos. Usa as variáveis da página (sb, $, esc, brl, nf, dBR, chip, LISTA, PAY, ATUAL, OSD).
+// Classes CSS novas com prefixo adp- (regra do Portal).
+
+const FOTOS_BUCKET = 'aud-despesas-comprovantes';
+const FN_LER = 'aud-despesas-ler-comprovante';
+let IA = null;            // {ia: true|false, modelo} — a função diz se a chave da IA está cadastrada
+let ALMOX = null;         // itens do almoxarifado (estoque + o que cada loja recebeu nos últimos 180 dias)
+const URLS = new Map();   // caminho da foto -> {url assinada, validade}
+
+// ===================== 1. fotos: pixels do PDF -> JPEG -> Storage =====================
+function fotoBlob(im) {
+  return new Promise(ok => {
+    try {
+      const W = im.width, H = im.height, c = document.createElement('canvas'); c.width = W; c.height = H;
+      const x = c.getContext('2d');
+      if (im.bitmap) x.drawImage(im.bitmap, 0, 0);
+      else {
+        const img = x.createImageData(W, H), s = im.data, d = img.data, n = W * H, k = im.kind === 3 ? 4 : 3;
+        for (let i = 0, j = 0; i < n; i++, j += k) { d[i * 4] = s[j]; d[i * 4 + 1] = s[j + 1]; d[i * 4 + 2] = s[j + 2]; d[i * 4 + 3] = 255; }
+        x.putImageData(img, 0, 0);
+      }
+      let out = c; const M = 1600;
+      if (Math.max(W, H) > M) { const e = M / Math.max(W, H); out = document.createElement('canvas'); out.width = Math.round(W * e); out.height = Math.round(H * e); out.getContext('2d').drawImage(c, 0, 0, out.width, out.height); }
+      out.toBlob(b => ok(b), 'image/jpeg', 0.85);
+    } catch (e) { ok(null); }
+  });
+}
+async function emLotes(itens, n, fn) {
+  let i = 0;
+  await Promise.all(Array.from({length: Math.min(n, itens.length)}, async () => { while (i < itens.length) { const k = i++; await fn(itens[k], k); } }));
+}
+async function enviarFotos(p, blobs, prog) {
+  const tarefas = [];
+  p.despesas.forEach(d => { d.fotos_paths = []; (d.fotos_ref || []).forEach((k, j) => { const b = blobs.get(k); if (b) tarefas.push({d, j, b, path: `${p.relatorio}/${d.id}_${j + 1}.jpg`}); }); });
+  let feitas = 0, erros = 0, msg = '';
+  await emLotes(tarefas, 6, async t => {
+    const {error} = await sb.storage.from(FOTOS_BUCKET).upload(t.path, t.b, {contentType: 'image/jpeg', upsert: true, cacheControl: '31536000'});
+    if (error) { erros++; msg = error.message; } else t.d.fotos_paths[t.j] = t.path;
+    prog && prog(++feitas, tarefas.length);
+  });
+  p.despesas.forEach(d => { d.fotos_paths = d.fotos_paths.filter(Boolean); });
+  return {enviadas: feitas - erros, erros, total: tarefas.length, msg};
+}
+async function urlsFotos(paths) {
+  const agora = Date.now(), faltam = [...new Set(paths)].filter(p => !((URLS.get(p) || {}).ate > agora + 60e3));
+  for (let i = 0; i < faltam.length; i += 100) {
+    const {data} = await sb.storage.from(FOTOS_BUCKET).createSignedUrls(faltam.slice(i, i + 100), 3600);
+    (data || []).forEach(x => { if (x.signedUrl && x.path) URLS.set(x.path, {url: x.signedUrl, ate: agora + 3500e3}); });
+  }
+}
+async function preencherFotos(raiz) {
+  const imgs = [...(raiz || document).querySelectorAll('img[data-foto]')].filter(i => !i.getAttribute('src'));
+  if (!imgs.length) return;
+  try { await urlsFotos(imgs.map(i => i.dataset.foto)); } catch (e) {}
+  imgs.forEach(i => { const u = URLS.get(i.dataset.foto); if (u) i.src = u.url; else { i.alt = 'foto indisponível'; i.classList.add('adp-x'); } });
+}
+function miniFotos(d, max = 6) {
+  const ps = d.fotos_paths || [];
+  if (!ps.length) return d.fotos ? `<div class="adp-semfoto">${d.fotos} foto(s) no PDF — importe o PDF de novo para guardar e ver as fotos aqui</div>` : '';
+  return `<div class="adp-fotos">${ps.slice(0, max).map((p, i) => `<img data-foto="${esc(p)}" loading="lazy" alt="Comprovante ${i + 1} da despesa #${esc(d.id)}" title="Clique para ampliar" onclick="verFoto('${esc(p)}','${esc(d.id)}')">`).join('')}</div>`;
+}
+function verFoto(path, id) {
+  let lb = $('adpLb');
+  if (!lb) {
+    lb = document.createElement('div'); lb.id = 'adpLb'; lb.className = 'adp-lb';
+    lb.innerHTML = '<div class="adp-lbbar"><b id="adpLbT"></b><button class="btn" onclick="girarFoto()">⟳ Girar</button><a class="btn" id="adpLbA" target="_blank" rel="noopener">Abrir em outra aba</a><button class="btn" onclick="fecharFoto()" aria-label="Fechar">✕</button></div><div class="adp-lbimg"><img id="adpLbI" alt="Comprovante"></div>';
+    lb.addEventListener('click', e => { if (e.target === lb || e.target.classList.contains('adp-lbimg')) fecharFoto(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharFoto(); });
+    document.body.appendChild(lb);
+  }
+  const u = URLS.get(path), i = $('adpLbI');
+  i.src = u ? u.url : ''; i.dataset.r = '0'; i.style.transform = ''; $('adpLbA').href = u ? u.url : '#'; $('adpLbT').textContent = 'Despesa #' + id;
+  lb.classList.add('on');
+}
+function girarFoto() { const i = $('adpLbI'), r = (Number(i.dataset.r) + 90) % 360; i.dataset.r = r; i.style.transform = `rotate(${r}deg)`; i.classList.toggle('adp-de-lado', r % 180 !== 0); }
+function fecharFoto() { const lb = $('adpLb'); if (lb) lb.classList.remove('on'); }
+
+// ===================== 2. leitura das fotos por IA =====================
+async function iaStatus() {
+  if (IA) return IA;
+  try { const {data, error} = await sb.functions.invoke(FN_LER, {body: {acao: 'status'}}); IA = !error && data ? data : {ia: false, erro: true}; } catch (e) { IA = {ia: false, erro: true}; }
+  return IA;
+}
+async function lerFoto(rel, id) {
+  const {data, error} = await sb.functions.invoke(FN_LER, {body: {relatorio: String(rel), despesa: String(id)}});
+  if (error) { let m = error.message; try { const j = await error.context.json(); m = j.detalhe || j.erro || m; } catch (e) {} throw new Error(m); }
+  if (!data || !data.leitura) throw new Error((data && (data.detalhe || data.erro)) || 'sem resposta da IA');
+  return data.leitura;
+}
+const FILA_SALVAR = {};
+function salvarDepois(rel) {
+  const p = PAY[rel];
+  FILA_SALVAR[rel] = (FILA_SALVAR[rel] || Promise.resolve())
+    .then(() => sb.from('aud_despesas_relatorios').update({payload: p, atualizado_em: new Date().toISOString()}).eq('relatorio', rel))
+    .then(({error}) => { if (error) toast('Não foi possível salvar a leitura: ' + error.message, 6000); });
+  return FILA_SALVAR[rel];
+}
+function redesenhar() {
+  const y = scrollY;
+  if (ATUAL && ATUAL.payload) render(ATUAL);
+  if (!$('tPainel').classList.contains('hidden')) renderPainel();
+  scrollTo(0, y);
+}
+async function lerUma(id, bt) {
+  const rel = ATUAL.relatorio, d = (PAY[rel].despesas || []).find(x => String(x.id) === String(id));
+  if (!d) return;
+  if (bt) { bt.disabled = true; bt.textContent = 'Lendo…'; }
+  try { d.leitura = await lerFoto(rel, id); await salvarDepois(rel); toast('Foto da despesa #' + id + ' lida.'); }
+  catch (e) { toast('Leitura da #' + id + ': ' + e.message, 8000); }
+  redesenhar();
+}
+let LENDO = null;
+async function lerTodas() {
+  if (LENDO) { LENDO.parar = true; toast('Parando depois das leituras em andamento…'); return; }
+  const rel = ATUAL.relatorio, D = (PAY[rel].despesas || []).filter(d => (d.fotos_paths || []).length && !d.leitura);
+  if (!D.length) return toast('Todas as fotos deste relatório já foram lidas.');
+  LENDO = {rel, feitas: 0, total: D.length, erros: 0, parar: false, erro: ''}; progresso();
+  await emLotes(D, 3, async d => {
+    if (LENDO.parar) return;
+    try { d.leitura = await lerFoto(rel, d.id); }
+    catch (e) { LENDO.erros++; LENDO.erro = e.message; if (/chave|ANTHROPIC|permiss|sem_permissao|ia_nao/i.test(e.message)) LENDO.parar = true; }
+    LENDO.feitas++; progresso();
+    if (LENDO.feitas % 3 === 0) salvarDepois(rel);
+  });
+  await salvarDepois(rel);
+  const L = LENDO; LENDO = null;
+  toast(`${L.feitas - L.erros} foto(s) lida(s)${L.erros ? ` · ${L.erros} com erro: ${L.erro}` : ''}.`, 9000);
+  redesenhar();
+}
+function progresso() { const e = $('adpLerTodas'); if (e && LENDO) e.textContent = `Lendo ${LENDO.feitas}/${LENDO.total}… (parar)`; }
+function botaoLerTodas(p) {
+  const D = p.despesas || [], com = D.filter(d => (d.fotos_paths || []).length), lidas = com.filter(d => d.leitura).length, falta = com.length - lidas;
+  if (!com.length) return D.some(d => d.fotos) ? `<span class="small mut">Fotos ainda não guardadas: importe o PDF de novo.</span>` : '';
+  const off = !(IA && IA.ia);
+  return `<button class="btn ${falta ? 'b-pri' : ''}" id="adpLerTodas" ${off || !falta ? 'disabled' : ''} title="${off ? 'A leitura por IA ainda não foi ligada no Supabase (falta cadastrar a chave ANTHROPIC_API_KEY).' : 'Lê a OS escrita, os itens, o total e a coerência com a manutenção'}" onclick="lerTodas()">${LENDO && LENDO.rel === ATUAL.relatorio ? `Lendo ${LENDO.feitas}/${LENDO.total}… (parar)` : falta ? `🔎 Ler ${falta} foto(s) com IA` : '✓ Fotos lidas'}</button><span class="small mut">${lidas} de ${com.length} lidas</span>`;
+}
+
+// ===================== 3. almoxarifado =====================
+const STOP = new Set('DE DA DO DAS DOS COM PARA EM E P C X UN UND UNID PC PCS PECA KG CX PCT PACOTE KIT REF COD UNIDADE TIPO MOD'.split(' '));
+const tokens = s => [...new Set(LeitorVExpenses.norm(s).split(' ').filter(t => t.length >= 2 && !STOP.has(t) && !/^\d+$/.test(t)))];
+const casa = (a, b) => a === b || (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)));
+async function carregarAlmox() {
+  if (ALMOX) return ALMOX;
+  const {data, error} = await sb.rpc('aud_almox_itens');
+  if (error || !data) { ALMOX = {erro: error ? error.message : 'sem dados', est: [], cons: {}, cache: new Map()}; return ALMOX; }
+  ALMOX = {atualizado: data.atualizado, est: (data.estoque || []).map(e => ({...e, tk: tokens(e.i)})).filter(e => e.tk.length), cons: {}, cache: new Map()};
+  (data.consumo || []).forEach(c => (ALMOX.cons[c.i] ||= []).push(c));
+  return ALMOX;
+}
+// item do cupom -> item do almoxarifado (a 1ª palavra tem de bater; 2 palavras quando houver; medida igual quando as duas tiverem)
+function noAlmox(desc) {
+  if (!ALMOX || !ALMOX.est.length || !desc) return null;
+  if (ALMOX.cache.has(desc)) return ALMOX.cache.get(desc);
+  const t = tokens(desc), W = t.filter(x => !/\d/.test(x)), M = t.filter(x => /\d/.test(x));
+  let best = null;
+  if (W.length) for (const e of ALMOX.est) {
+    if (!e.tk.some(b => casa(W[0], b))) continue;
+    const n = W.filter(a => e.tk.some(b => casa(a, b))).length;
+    if (n < Math.min(2, W.length) || (W.length >= 3 && n / W.length < 0.6)) continue;
+    const Me = e.tk.filter(x => /\d/.test(x));
+    if (M.length && Me.length && !M.some(a => Me.includes(a))) continue;
+    const sc = n / W.length + (M.length && Me.length ? 0.2 : 0) - Math.max(0, e.tk.length - t.length) * 0.02;
+    if (!best || sc > best.sc) best = {e, sc};
+  }
+  const r = best ? {codigo: best.e.c, insumo: best.e.i, estoque: Number(best.e.e) || 0, custo: Number(best.e.u) || 0, ti: best.e.ti, ultima: best.e.uc, entregas: ALMOX.cons[best.e.i] || []} : null;
+  ALMOX.cache.set(desc, r);
+  return r;
+}
+const SEM_ALMOX = /combustivel|estacionamento|alimentacao|hospedagem|transporte|servico_mao_de_obra|uso_pessoal/;
+
+// ===================== 4. apontamentos da foto (recalculados na tela) =====================
+const numLojaTxt = t => { const m = /^\s*(\d{1,3})/.exec(String(t || '')); if (!m) return null; const n = Number(m[1]); return n >= 900 ? n - 900 : n; };
+function apFoto(d) {
+  const L = d.leitura, out = [];
+  if (!L) return out;
+  const add = (k, g, t, txt, R = 0) => out.push({k, g, t, txt, R});
+  if (L.legivel === false) add('ilegivel', 'media', 'Foto ilegível', 'A IA não conseguiu ler o comprovante.', d.valor);
+  if (L.total != null && d.valor > 0) {
+    const dif = Math.round((d.valor - L.total) * 100) / 100;
+    if (Math.abs(dif) > 0.5 && Math.abs(dif) > d.valor * 0.01) dif > 0 ? add('total_maior', 'alta', 'Lançado acima do comprovante', `lançado ${brl(d.valor)} × comprovante ${brl(L.total)} (+${brl(dif)})`, dif)
+      : add('total_menor', 'atencao', 'Lançado abaixo do comprovante', `lançado ${brl(d.valor)} × comprovante ${brl(L.total)}`);
+  }
+  if (L.data && d.data_doc && L.data !== d.data_doc) add('data', 'atencao', 'Data do comprovante diferente da lançada', `lançada ${d.data_doc} × comprovante ${L.data}`);
+  const osF = osDaFoto(d), lanc = [...new Set([...(d.os_manual || []), ...(Array.isArray(d.os) ? d.os : [])].map(String))], info = L.os_info || {};
+  if (osF.length && lanc.length && !osF.some(o => lanc.includes(o))) add('os_dif', 'media', 'OS escrita na foto diferente da OS lançada', `foto ${osF.join(', ')} × lançada ${lanc.join(', ')}`, d.valor);
+  osF.forEach(o => {
+    const x = info[o];
+    if (!x || typeof x !== 'object') add('os_fora', 'atencao', 'OS da foto fora da carteira de OS', `OS ${o} não está na carteira${info.carteira_de ? ' de ' + dBR(info.carteira_de) : ''} (fechada antes ou aberta depois)`);
+    else if (d.loja_num && numLojaTxt(x.loja) && numLojaTxt(x.loja) !== d.loja_num) add('os_loja', 'media', 'OS da foto é de outra loja', `OS ${o} é da ${x.loja}; a despesa diz loja ${String(d.loja_num).padStart(2, '0')}`, d.valor);
+  });
+  const co = (L.coerencia || {}).veredito;
+  if (co === 'incoerente') add('incoerente', 'alta', 'Compra incoerente com a manutenção', L.coerencia.motivo || '', d.valor);
+  else if (co === 'parcial') add('parcial', 'media', 'Compra só em parte ligada à manutenção', L.coerencia.motivo || '', d.valor);
+  (L.itens || []).forEach(i => {
+    if (i.categoria === 'uso_pessoal') add('pessoal', 'alta', 'Item de uso pessoal no cupom', `${i.descricao}${i.valor != null ? ' · ' + brl(i.valor) : ''}`, Number(i.valor) || 0);
+    if (SEM_ALMOX.test(i.categoria || '')) return;
+    const m = noAlmox(i.descricao);
+    if (!m) return;
+    if (m.estoque > 0) add('almox_estoque', 'media', 'Comprado por reembolso, mas o almoxarifado tinha', `${i.descricao} → ${m.insumo} (cód. ${m.codigo}): ${nf(m.estoque, 0)} em estoque a ${brl(m.custo)}`, Number(i.valor) || 0);
+    else if (d.loja_num && m.entregas.some(e => e.l === d.loja_num)) { const e = m.entregas.find(e => e.l === d.loja_num); add('almox_entregue', 'atencao', 'Item que o almoxarifado já entregou para a loja', `${i.descricao} → ${m.insumo}: ${nf(e.q, 0)} entregue(s) à loja ${String(d.loja_num).padStart(2, '0')} até ${dBR(e.ult)}`, Number(i.valor) || 0); }
+  });
+  (L.alertas || []).forEach(a => add('ia_alerta', 'atencao', 'Alertas na leitura das fotos', a));
+  return out;
+}
+const osDaFoto = d => ((d.leitura && d.leitura.os_escritas) || []).filter(o => o.confianca !== 'baixa').map(o => String(o.numero).replace(/\D/g, '')).filter(o => o.length >= 6);
+
+const TIPO_DOC = {cupom_fiscal: 'Cupom fiscal', nota_fiscal: 'Nota fiscal', recibo: 'Recibo', ticket_estacionamento: 'Ticket de estacionamento', comprovante_cartao_pix: 'Comprovante de cartão/Pix', orcamento: 'Orçamento', outro: 'Outro documento', sem_foto: 'Sem foto'};
+const COER = {coerente: ['Coerente com a manutenção', 'r-baixo'], parcial: ['Em parte coerente', 'r-medio'], incoerente: ['Incoerente com a manutenção', 'r-alto'], sem_referencia: ['Sem OS para comparar', 'st']};
+const GCLS = {alta: 'r-alto', media: 'r-medio', atencao: 'st'}, GTXT = {alta: 'Alta', media: 'Média', atencao: 'Atenção'};
+
+function blocoIA(d) {
+  const L = d.leitura, id = esc(d.id);
+  if (!(d.fotos_paths || []).length) return '';
+  if (!L) {
+    const off = !(IA && IA.ia);
+    return `<div class="adp-ia adp-ia0"><button class="btn adp-mini" ${off ? 'disabled title="A leitura por IA ainda não foi ligada no Supabase (falta cadastrar a chave ANTHROPIC_API_KEY)."' : ''} onclick="lerUma('${id}', this)">🔎 Ler foto com IA</button><span class="small mut">OS escrita, itens, total e coerência com a manutenção</span></div>`;
+  }
+  const co = L.coerencia || {}, ap = apFoto(d), osI = L.os_info || {};
+  const osChips = (L.os_escritas || []).map(o => { const x = osI[String(o.numero).replace(/\D/g, '')]; return chip('OS ' + o.numero + (o.onde === 'manuscrito' ? ' ✍' : '') + (o.confianca === 'baixa' ? ' ?' : ''), x && typeof x === 'object' ? 'r-baixo' : 'st') + (x && typeof x === 'object' ? ` <span class="small mut">${esc(x.servico)} · ${esc((x.reclamacao || '').slice(0, 80))}</span>` : ''); }).join(' ');
+  const itens = (L.itens || []).map(i => { const m = SEM_ALMOX.test(i.categoria || '') ? null : noAlmox(i.descricao);
+    return `<tr><td>${esc(i.descricao)}${m ? `<div class="adp-alm ${m.estoque > 0 ? 'tem' : ''}">almox: ${esc(m.insumo)} · ${m.estoque > 0 ? nf(m.estoque, 0) + ' em estoque' : 'sem estoque'}${m.custo ? ' · ' + brl(m.custo) + '/un' : ''}</div>` : ''}</td><td class="n">${i.qtd != null ? nf(i.qtd, i.qtd % 1 ? 2 : 0) : ''}</td><td class="n">${i.valor != null ? brl(i.valor) : ''}</td></tr>`; }).join('');
+  return `<div class="adp-ia">
+    <div class="adp-iahd"><b>Leitura da foto</b>${chip(TIPO_DOC[L.tipo_documento] || 'Documento', 'st')}${co.veredito ? chip(COER[co.veredito][0], COER[co.veredito][1]) : ''}<button class="btn adp-mini" title="Ler de novo" onclick="lerUma('${id}', this)" ${IA && IA.ia ? '' : 'disabled'}>↻</button></div>
+    <dl>${L.fornecedor ? `<dt>Emitente</dt><dd>${esc(L.fornecedor)}${L.cnpj ? ' · ' + esc(L.cnpj) : ''}</dd>` : ''}
+    <dt>No cupom</dt><dd>${L.total != null ? '<b>' + brl(L.total) + '</b>' : 'total não lido'}${L.data ? ' · ' + esc(L.data) : ''}${L.hora ? ' ' + esc(L.hora) : ''}${L.placa ? ' · placa ' + esc(L.placa) : ''}</dd>
+    ${osChips ? `<dt>OS na foto</dt><dd>${osChips}</dd>` : ''}${L.anotacoes ? `<dt>Escrito à mão</dt><dd>${esc(L.anotacoes)}</dd>` : ''}</dl>
+    ${co.motivo ? `<div class="small">${esc(co.motivo)}</div>` : ''}
+    ${itens ? `<table class="adp-it"><thead><tr><th>Item</th><th class="n">Qtd</th><th class="n">Valor</th></tr></thead><tbody>${itens}</tbody></table>` : ''}
+    ${ap.length ? `<ul class="adp-ap">${ap.map(a => `<li>${chip(GTXT[a.g], GCLS[a.g])} <b>${esc(a.t)}</b> <span class="mut">${esc(a.txt)}</span></li>`).join('')}</ul>` : '<div class="small" style="color:#86efac">Sem apontamento na leitura da foto.</div>'}
+  </div>`;
+}
+
+// ===================== 5. painel: apontamentos primeiro =====================
+const REGRA = {
+  'sem comprovante': ['alta', 'Despesas sem comprovante', 'Não pagar sem o cupom/nota.'],
+  'foto repetida': ['alta', 'Mesma foto de comprovante em duas despesas', 'Glosar a segunda: o mesmo cupom não justifica duas despesas.'],
+  'relançada': ['alta', 'Despesa já paga em outro relatório', 'Glosar: a mesma despesa não pode ser paga duas vezes.'],
+  'duplicada outro': ['alta', 'Duplicadas com outro relatório', 'Conferir os comprovantes dos dois relatórios.'],
+  duplicada: ['alta', 'Duplicadas no relatório', 'Conferir os dois comprovantes; se for o mesmo cupom, glosar um.'],
+  adiantamento: ['alta', 'Adiantamento pago como reembolso', 'Exigir contrato, NF e prestação de contas; pagar pelo Contas a Pagar.'],
+  'serviço alto': ['alta', 'Serviço de terceiro acima de R$ 1.000 por reembolso', 'Exigir NF/RPA, orçamento aprovado e a OS.'],
+  'valor zerado': ['media', 'Lançamentos com valor zerado', 'Conferir o valor do cupom e corrigir.'],
+  'serviço': ['media', 'Serviços de terceiros por reembolso', 'Anexar RPA/NF e a OS atendida.'],
+  'combustível sem placa': ['media', 'Abastecimentos sem placa/hodômetro', 'Exigir placa e km do hodômetro em todo abastecimento.'],
+  'conta de imóvel': ['media', 'Contas de imóvel/consumo por reembolso', 'Confirmar contrato e autorização; contas fixas vão para Contas a Pagar.'],
+  'data impossível': ['media', 'Data do documento depois do envio', 'Corrigir a data pela do cupom.'],
+  antiga: ['media', 'Despesas com mais de 30 dias', 'Confirmar que não foram reembolsadas antes.'],
+  fracionada: ['media', 'Compras fracionadas no mesmo dia', 'Comprar de uma vez, com orçamento.'],
+  'abastecimento repetido': ['media', 'Mais de um abastecimento no dia', 'Informar veículo e trajeto de cada um.'],
+  hospedagem: ['atencao', 'Hospedagem', 'Conferir a OS da viagem e as diárias.'],
+  'alimentação': ['atencao', 'Alimentação', 'Ligar à OS ou à viagem; conferir a política de diárias.'],
+  'sem loja': ['atencao', 'Sem loja/OS informada', 'Exigir loja e nº da OS na observação.'],
+  domingo: ['atencao', 'Despesas em domingo', 'Confirmar o atendimento do dia.']
+};
+const RECF = {ilegivel: 'Pedir foto legível ou a 2ª via do cupom.', total_maior: 'Glosar a diferença e corrigir o valor lançado.', total_menor: 'Corrigir o lançamento pelo cupom.', data: 'Corrigir a data e conferir se o cupom é do período.',
+  os_dif: 'Confirmar qual OS foi atendida e corrigir o lançamento.', os_fora: 'Importar uma carteira de OS mais nova ou conferir se a OS existe.', os_loja: 'Confirmar a loja atendida: OS e despesa não batem.',
+  incoerente: 'Reter até o técnico explicar o uso; sem explicação, glosar.', parcial: 'Glosar os itens sem relação com a OS.', pessoal: 'Glosar o item de uso pessoal.',
+  almox_estoque: 'Usar o estoque do almoxarifado; compra local só com falta registrada.', almox_entregue: 'Conferir se a loja já não tinha o item entregue pelo almoxarifado.', ia_alerta: 'Conferir cada alerta na foto.',
+  sem_leitura: 'Ler as fotos com IA para conferir OS, itens e coerência.', sem_os: 'Exigir o nº da OS em toda compra de manutenção.'};
+const PESO = {alta: 3, media: 2, atencao: 1};
+
+let PF = {rel: '', loja: '', g: '', todos: false}; // filtros do painel
+function despesasPainel() {
+  const out = [];
+  for (const r of LISTA) {
+    if (PF.rel && r.relatorio !== PF.rel) continue;
+    for (const d of (r.payload.despesas || [])) { const n = numLoja(d); if (PF.loja && String(n || 0) !== PF.loja) continue; out.push({r, d, n}); }
+  }
+  return out;
+}
+function apontamentosPainel(base) {
+  const G = {};
+  const por = (k, g, t, rec, x, txt, R) => { const a = G[k] ||= {id: k, g, t, rec, n: 0, R: 0, itens: [], rels: new Set()}; if (PESO[g] > PESO[a.g]) a.g = g; a.n++; a.R += R; a.itens.push({rel: x.r.relatorio, d: x.d, txt}); a.rels.add(x.r.relatorio); };
+  for (const x of base) {
+    const d = x.d;
+    (d.regras || []).forEach(rg => { const m = REGRA[rg] || [d.risco === 'Alto' ? 'alta' : d.risco === 'Médio' ? 'media' : 'atencao', rg, d.acao]; por('r:' + rg, m[0], m[1], m[2], x, d.achado, Number(d.valor) || 0); });
+    const vistos = new Set();
+    apFoto(d).forEach(a => { if (vistos.has(a.k)) return; vistos.add(a.k); por('f:' + a.k, a.g, a.t, RECF[a.k] || '', x, a.txt, a.R); });
+    if ((d.fotos_paths || []).length && !d.leitura) por('f:sem_leitura', 'atencao', 'Fotos ainda não lidas pela IA', RECF.sem_leitura, x, 'aguardando leitura', 0);
+    if (!osNums(d).length && !osDaFoto(d).length && !/combust|estacion|taxi|uber|aliment|hosped/i.test(d.conta || '') && d.valor > 0) por('f:sem_os', 'atencao', 'Compra sem número de OS', RECF.sem_os, x, 'nem na observação, nem na foto, nem vinculada', Number(d.valor) || 0);
+  }
+  // atenção é para conferir, não é perda: não entra no impacto em R$ (senão soma mais que o total auditado)
+  return Object.values(G).map(a => ({id: a.id, g: a.g, t: a.t, n: a.n, u: 'despesa(s)', R: a.g === 'atencao' ? 0 : Math.round(a.R * 100) / 100, rec: a.rec,
+    d: `${a.n} despesa(s) em ${a.rels.size} relatório(s); maior: #${a.itens.slice().sort((p, q) => q.d.valor - p.d.valor)[0].d.id} de ${brl(Math.max(...a.itens.map(i => i.d.valor)))}.`,
+    itens: a.itens, abrir: abrirApontamento}))
+    .filter(a => !PF.g || a.g === PF.g);
+}
+function abrirApontamento(a) {
+  let m = $('adpMod');
+  if (!m) { m = document.createElement('div'); m.id = 'adpMod'; m.className = 'adp-lb'; m.addEventListener('click', e => { if (e.target === m) m.classList.remove('on'); }); document.body.appendChild(m); }
+  const it = a.itens.slice().sort((p, q) => q.d.valor - p.d.valor);
+  m.innerHTML = `<div class="card adp-modal"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(a.t)}</h3><button class="btn" onclick="$('adpMod').classList.remove('on')">✕</button></div>
+    <div class="small mut" style="margin:6px 0 10px">${esc(a.d)} → ${esc(a.rec)}</div>
+    <div class="tw"><table><thead><tr><th>Relatório</th><th>Despesa</th><th>Fornecedor</th><th>Loja</th><th class="n">Valor</th><th>Por quê</th></tr></thead><tbody>
+    ${it.map(i => `<tr class="adp-lin" onclick="irPara('${esc(i.rel)}','${esc(i.d.id)}')"><td>#${esc(i.rel)}</td><td>#${esc(i.d.id)}</td><td>${esc(i.d.fornecedor)}</td><td>${esc(i.d.loja || '—')}</td><td class="n">${brl(i.d.valor)}</td><td class="small">${esc(String(i.txt || '').slice(0, 160))}</td></tr>`).join('')}</tbody></table></div></div>`;
+  m.classList.add('on');
+}
+function irPara(rel, id) {
+  const m = $('adpMod'); if (m) m.classList.remove('on');
+  aba('tDesp'); abrir(rel, true);
+  setTimeout(() => { const e = $('dsp_' + id); if (e) { e.hidden = false; e.scrollIntoView({behavior: 'smooth', block: 'center'}); e.classList.add('adp-pisca'); setTimeout(() => e.classList.remove('adp-pisca'), 2400); } }, 60);
+}
+function filtroPainel(k, v) { PF[k] = PF[k] === v ? '' : v; renderPainel(); }
+
+function renderPainel() {
+  const el = $('tPainel'); if (!el) return;
+  if (!LISTA.length) { el.innerHTML = '<div class="card vazio" style="margin-top:16px">Nenhum relatório ainda. Arraste os PDFs do VExpenses no quadro acima.</div>'; return; }
+  const base = despesasPainel(), D = base.map(x => x.d);
+  const aps = RHAp.ordenar(apontamentosPainel(base));
+  const tot = D.reduce((s, d) => s + Number(d.valor || 0), 0), ret = D.filter(d => d.reter).reduce((s, d) => s + Number(d.valor || 0), 0);
+  const comFoto = D.filter(d => (d.fotos_paths || []).length), lidas = comFoto.filter(d => d.leitura);
+  const comOS = D.filter(d => osNums(d).length || osDaFoto(d).length).length;
+  const coer = {coerente: 0, parcial: 0, incoerente: 0, sem_referencia: 0}; lidas.forEach(d => { const v = (d.leitura.coerencia || {}).veredito; if (v in coer) coer[v]++; });
+  const alm = []; base.forEach(x => apFoto(x.d).filter(a => a.k === 'almox_estoque').forEach(a => alm.push({...x, a})));
+  const ordem = LISTA.slice().sort((a, b) => String(a.periodo_fim).localeCompare(String(b.periodo_fim)));
+  const ult = ordem[ordem.length - 1], ant = ordem[ordem.length - 2];
+  const pctRet = r => Number(r.total) ? Number(r.retido) / Number(r.total) * 100 : 0;
+  const comp = !PF.rel && ult && ant ? `último #${ult.relatorio}: ${nf(pctRet(ult), 0)}% retido ${pctRet(ult) > pctRet(ant) ? '▲' : '▼'} vs ${nf(pctRet(ant), 0)}% no anterior` : '';
+  // gravidade por relatório e valor em apontamento por loja
+  const porRel = {}, porLoja = {};
+  base.forEach(x => {
+    const g = Math.max(0, ...(x.d.regras || []).map(rg => PESO[(REGRA[rg] || ['atencao'])[0]]), ...apFoto(x.d).map(a => PESO[a.g]));
+    const pr = porRel[x.r.relatorio] ||= {alta: 0, media: 0, atencao: 0, ok: 0, r: x.r};
+    pr[g === 3 ? 'alta' : g === 2 ? 'media' : g === 1 ? 'atencao' : 'ok']++;
+    if (g >= 2) { const k = String(x.n || 0), l = porLoja[k] ||= {k, nome: x.n ? 'Loja ' + String(x.n).padStart(2, '0') : 'Sem loja', v: 0, q: 0}; l.v += Number(x.d.valor) || 0; l.q++; }
+  });
+  const semLoja = porLoja['0'], lojasTop = Object.values(porLoja).filter(l => l.k !== '0').sort((a, b) => b.v - a.v).slice(0, 10), mxL = Math.max(1, ...lojasTop.map(l => l.v));
+  const fila = base.map(x => { const ap = apFoto(x.d), g = Math.max(0, ...(x.d.regras || []).map(rg => PESO[(REGRA[rg] || ['atencao'])[0]]), ...ap.map(a => PESO[a.g]));
+    return {...x, g, sc: g * 1e7 + (x.d.reter ? 5e6 : 0) + Number(x.d.valor || 0), motivo: [...ap.filter(a => PESO[a.g] === g).map(a => a.t), ...(x.d.regras || []).filter(rg => PESO[(REGRA[rg] || ['atencao'])[0]] === g).map(rg => (REGRA[rg] || [0, rg])[1])][0] || ''}; })
+    .filter(x => x.g >= 2).sort((a, b) => b.sc - a.sc).slice(0, 12);
+  const lojasSel = [...new Set(LISTA.flatMap(r => (r.payload.despesas || []).map(d => numLoja(d) || 0)))].sort((a, b) => a - b);
+  const seg = (o, k, c) => o[k] ? `<i class="${c}" style="flex:${o[k]}" title="${o[k]} ${k}"></i>` : '';
+  el.innerHTML = `
+  <div class="filtros adp-f" style="margin-top:16px">
+    <div><label for="pfRel">Relatório</label><select id="pfRel" onchange="PF.rel=this.value;renderPainel()"><option value="">Todos (${LISTA.length})</option>${ordem.slice().reverse().map(r => `<option value="${esc(r.relatorio)}"${PF.rel === r.relatorio ? ' selected' : ''}>#${esc(r.relatorio)} · ${dBR(r.periodo_fim)} · ${brl(r.total)}</option>`).join('')}</select></div>
+    <div><label for="pfLoja">Loja</label><select id="pfLoja" onchange="PF.loja=this.value;renderPainel()"><option value="">Todas</option>${lojasSel.map(n => `<option value="${n}"${PF.loja === String(n) ? ' selected' : ''}>${n ? 'Loja ' + String(n).padStart(2, '0') : 'Sem loja'}</option>`).join('')}</select></div>
+    <div><label for="pfG">Gravidade</label><select id="pfG" onchange="PF.g=this.value;renderPainel()"><option value="">Todas</option>${['alta', 'media', 'atencao'].map(g => `<option value="${g}"${PF.g === g ? ' selected' : ''}>${GTXT[g]}</option>`).join('')}</select></div>
+    ${PF.rel || PF.loja || PF.g ? `<button class="btn" onclick="PF={rel:'',loja:'',g:'',todos:false};renderPainel()">Limpar filtros</button>` : ''}
+    <span class="small mut">${D.length} despesas · ${brl(tot)}${IA && !IA.ia ? ' · leitura por IA desligada (falta a chave no Supabase)' : ''}${ALMOX && ALMOX.atualizado ? ' · almoxarifado de ' + dBR(ALMOX.atualizado) : ''}</span>
+  </div>
+  <div id="adpAp">${RHAp.bloco(aps, {aberto: true, lim: PF.todos ? 999 : 8, titulo: 'Apontamentos de auditoria — reembolsos de facilities', nota: 'gerados das despesas, das fotos lidas por IA, da carteira de OS e do almoxarifado; clique num achado para ver as despesas. Achado é indício para apurar, não conclusão.'})}
+    ${aps.length > 8 ? `<button class="btn" style="margin:-4px 0 12px" onclick="PF.todos=!PF.todos;renderPainel()">${PF.todos ? 'Mostrar só os 8 principais' : `Ver todos os ${aps.length} apontamentos`}</button>` : ''}</div>
+  <div class="grid">
+    <div class="card kpi t-vermelho"><div class="l">Reter até comprovar</div><div class="v">${brl(ret)}</div><div class="n">${tot ? nf(ret / tot * 100, 1) + '% de ' + brl(tot) : '—'}${comp ? '<br>' + comp : ''}</div></div>
+    <div class="card kpi t-laranja clic" onclick="filtroPainel('g','alta')"><div class="l">Apontamentos de gravidade alta</div><div class="v">${aps.filter(a => a.g === 'alta').reduce((s, a) => s + a.n, 0)}</div><div class="n">${brl(aps.filter(a => a.g === 'alta').reduce((s, a) => s + a.R, 0))} envolvidos · <b>clique para filtrar</b></div></div>
+    <div class="card kpi t-azul"><div class="l">Fotos lidas pela IA</div><div class="v">${lidas.length} de ${comFoto.length}</div><div class="n">${comFoto.length < D.length ? (D.length - comFoto.length) + ' despesa(s) sem foto guardada' : 'todas as despesas com foto guardada'}</div></div>
+    <div class="card kpi ${comOS < D.length / 2 ? 't-laranja' : 't-verde'}"><div class="l">Despesas com OS</div><div class="v">${comOS} de ${D.length}</div><div class="n">pela observação, pela foto ou vinculada</div></div>
+    <div class="card kpi ${coer.incoerente ? 't-vermelho' : 't-verde'}"><div class="l">Compras × manutenção</div><div class="v">${lidas.length ? nf(coer.coerente / lidas.length * 100, 0) + '%' : '—'}</div><div class="n">${lidas.length ? `coerentes · ${coer.parcial} em parte · ${coer.incoerente} incoerentes` : 'aguardando a leitura das fotos'}</div></div>
+    <div class="card kpi ${alm.length ? 't-laranja' : 't-cinza'}"><div class="l">Tinha no almoxarifado</div><div class="v">${alm.length}</div><div class="n">${alm.length ? brl(alm.reduce((s, x) => s + x.a.R, 0)) + ' comprados por reembolso' : ALMOX && ALMOX.erro ? 'almoxarifado indisponível' : 'itens do cupom × estoque'}</div></div>
+  </div>
+  <div class="g2" style="margin-top:14px">
+    <div class="card"><h3>Onde estão os apontamentos</h3><div class="small mut" style="margin-bottom:8px">Despesas por pior gravidade em cada relatório. Clique para filtrar.</div>
+      ${ordem.slice().reverse().filter(r => porRel[r.relatorio]).map(r => { const o = porRel[r.relatorio]; return `<div class="adp-rel${PF.rel === r.relatorio ? ' on' : ''}" onclick="filtroPainel('rel','${esc(r.relatorio)}')"><span>#${esc(r.relatorio)} <span class="mut">${dBR(r.periodo_fim)}</span></span><span class="adp-st">${seg(o, 'alta', 'g-a')}${seg(o, 'media', 'g-m')}${seg(o, 'atencao', 'g-t')}${seg(o, 'ok', 'g-o')}</span><span class="bv">${o.alta} alta</span></div>`; }).join('')}
+      <div class="adp-leg"><span><i class="g-a"></i>alta</span><span><i class="g-m"></i>média</span><span><i class="g-t"></i>atenção</span><span><i class="g-o"></i>sem apontamento</span></div></div>
+    <div class="card"><h3>Lojas com mais valor em apontamento</h3><div class="small mut" style="margin-bottom:8px">Gravidade alta ou média. Clique para filtrar.</div>
+      ${semLoja ? `<div class="small adp-clic${PF.loja === '0' ? ' on' : ''}" style="margin:-2px 0 8px;padding:3px 4px;color:#fcd34d" onclick="filtroPainel('loja','0')">Sem loja informada: ${brl(semLoja.v)} em ${semLoja.q} despesa(s) com apontamento — clique para ver</div>` : ''}
+      ${lojasTop.length ? lojasTop.map(l => `<div class="hbar adp-clic${PF.loja === l.k ? ' on' : ''}" onclick="filtroPainel('loja','${l.k}')"><span>${esc(l.nome)} <span class="mut">(${l.q})</span></span><span class="bt"><i style="width:${Math.max(l.v / mxL * 100, 1)}%;background:var(--bad)"></i></span><span class="bv">${brl(l.v)}</span></div>`).join('') : '<div class="small mut">Nenhuma loja com apontamento alto ou médio.</div>'}</div>
+  </div>
+  <div class="g2" style="margin-top:14px">
+    <div class="card"><h3>As compras servem para a manutenção?</h3><div class="small mut" style="margin-bottom:8px">Itens do cupom × serviço/reclamação da OS (ou a observação, quando não há OS).</div>
+      ${lidas.length ? `<div class="adp-st adp-big">${seg(coer, 'coerente', 'g-o')}${seg(coer, 'parcial', 'g-m')}${seg(coer, 'incoerente', 'g-a')}${seg(coer, 'sem_referencia', 'g-t')}</div>
+      <div class="adp-leg"><span><i class="g-o"></i>coerente ${coer.coerente}</span><span><i class="g-m"></i>em parte ${coer.parcial}</span><span><i class="g-a"></i>incoerente ${coer.incoerente}</span><span><i class="g-t"></i>sem OS ${coer.sem_referencia}</span></div>`
+      : `<div class="small mut">${IA && IA.ia ? 'Abra um relatório e use “Ler fotos com IA”.' : 'A leitura por IA ainda não foi ligada no Supabase: falta cadastrar a chave ANTHROPIC_API_KEY nas Edge Functions. As fotos já aparecem em cada despesa.'}</div>`}</div>
+    <div class="card"><h3>Comprado por reembolso, mas o almoxarifado tinha</h3>
+      ${alm.length ? `<div class="tw" style="max-height:300px"><table><thead><tr><th>Item do cupom</th><th>Loja</th><th class="n">Pago</th><th>No almoxarifado</th></tr></thead><tbody>${alm.sort((a, b) => b.a.R - a.a.R).slice(0, 40).map(x => `<tr class="adp-lin" onclick="irPara('${esc(x.r.relatorio)}','${esc(x.d.id)}')"><td>${esc(x.a.txt.split(' → ')[0])}</td><td>${esc(x.d.loja || '—')}</td><td class="n">${brl(x.a.R)}</td><td class="small">${esc(x.a.txt.split(' → ')[1] || '')}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="small mut">${lidas.length ? 'Nenhum item lido nas fotos existe com saldo no almoxarifado.' : 'Aparece depois da leitura das fotos: cada item do cupom é procurado no estoque do almoxarifado.'}</div>`}</div>
+  </div>
+  <h2 style="margin-top:18px">Fila de auditoria · comece por aqui</h2>
+  <div class="pgrid">${fila.length ? fila.map(x => `<div class="card adp-fila ${x.g === 3 ? 'alta' : 'media'}" onclick="irPara('${esc(x.r.relatorio)}','${esc(x.d.id)}')" tabindex="0" onkeydown="if(event.key==='Enter')this.click()">
+      ${(x.d.fotos_paths || [])[0] ? `<img data-foto="${esc(x.d.fotos_paths[0])}" alt="Comprovante da despesa #${esc(x.d.id)}" loading="lazy">` : '<div class="adp-sem">sem foto</div>'}
+      <div><div class="small mut">#${esc(x.r.relatorio)} · #${esc(x.d.id)} · ${esc(x.d.data_doc)}</div><b>${esc(x.d.fornecedor)}</b><div class="adp-v">${brl(x.d.valor)}</div>
+      <div>${chip(x.g === 3 ? 'Alta' : 'Média', x.g === 3 ? 'r-alto' : 'r-medio')} <span class="small">${esc(x.motivo)}</span></div><div class="small mut">${esc(x.d.loja || '—')}</div></div></div>`).join('') : '<div class="card vazio">Nenhuma despesa com apontamento alto ou médio neste filtro.</div>'}</div>`;
+  RHAp.ligar($('adpAp'), aps);
+  preencherFotos(el);
+}

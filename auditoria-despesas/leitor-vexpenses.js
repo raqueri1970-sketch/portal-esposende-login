@@ -12,9 +12,28 @@
   const ORDEM = {OK: 0, Baixo: 1, 'Médio': 2, Alto: 3};
 
   // ---------- 1. PDF -> linhas por página ----------
-  async function lerPaginas(pdfjs, dados) {
-    const doc = await pdfjs.getDocument({data: dados, isEvalSupported: false}).promise;
-    const IMG = new Set([pdfjs.OPS.paintImageXObject, pdfjs.OPS.paintJpegXObject, pdfjs.OPS.paintInlineImageXObject, pdfjs.OPS.paintImageXObjectRepeat].filter(Boolean));
+  // impressão digital da foto (dHash 64 bits): a mesma foto, mesmo em outro PDF, dá o mesmo código
+  function dhash(im) {
+    const W = im.width, H = im.height, d = im.data, c = im.kind === 2 ? 3 : im.kind === 3 ? 4 : 0;
+    if (!d || !c || !W || !H) return '';
+    const cinza = (cx, cy) => { let s = 0, n = 0;   // média de 4x4 pontos dentro da célula
+      for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) {
+        const x = Math.min(W - 1, Math.floor((cx + (a + .5) / 4) * W / 9)), y = Math.min(H - 1, Math.floor((cy + (b + .5) / 4) * H / 8)), i = (y * W + x) * c;
+        s += d[i] * .299 + d[i + 1] * .587 + d[i + 2] * .114; n++; }
+      return s / n; };
+    let h = '', nib = 0, k = 0;
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { nib = nib * 2 + (cinza(x, y) > cinza(x + 1, y) ? 1 : 0); if (++k % 4 === 0) { h += nib.toString(16); nib = 0; } }
+    return h;
+  }
+  const hamming = (a, b) => { if (!a || !b || a.length !== b.length) return 99; let n = 0; for (let i = 0; i < a.length; i++) { let x = parseInt(a[i], 16) ^ parseInt(b[i], 16); while (x) { n += x & 1; x >>= 1; } } return n; };
+  const mult = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+
+  // ---------- 1. PDF -> linhas por página + fotos dos comprovantes ----------
+  // As fotos são as imagens RGB sem transparência (JPEG do celular); molduras e fundos do layout têm transparência.
+  // opts.aoFoto(foto, imagem) recebe os pixels de cada foto (para a tela gerar o JPEG e guardar).
+  async function lerPaginas(pdfjs, dados, opts = {}) {
+    const doc = await pdfjs.getDocument({data: dados, isEvalSupported: false, isOffscreenCanvasSupported: false}).promise;
+    const O = pdfjs.OPS, IMG = new Set([O.paintImageXObject, O.paintJpegXObject, O.paintInlineImageXObject, O.paintImageXObjectRepeat].filter(Boolean));
     const paginas = [];
     for (let i = 1; i <= doc.numPages; i++) {
       const pg = await doc.getPage(i);
@@ -26,15 +45,32 @@
         const l = linhas.find(l => Math.abs(l.y - t.y) < 2.5);
         if (l) l.it.push(t); else linhas.push({y: t.y, it: [t]});
       }
-      const txt = linhas.sort((a, b) => b.y - a.y).map(l => {
+      const ls = linhas.sort((a, b) => b.y - a.y).map(l => {
         l.it.sort((a, b) => a.x - b.x);
         let s = '', fim = null;
         for (const t of l.it) { if (fim !== null) s += (t.x - fim > 12 ? '  ' : (t.x - fim > 0.8 ? ' ' : '')); s += t.s; fim = t.x + t.w; }
-        return s.replace(/\s+$/, '');
+        return {y: l.y, s: s.replace(/\s+$/, '')};
       });
-      let imagens = 0;
-      try { const ops = await pg.getOperatorList(); imagens = ops.fnArray.filter(f => IMG.has(f)).length; } catch (e) {}
-      paginas.push({n: i, linhas: txt, imagens});
+      const cab = ls.map(l => { const m = /^\s*Despesa #(\d+)/.exec(l.s); return m ? {id: m[1], y: l.y} : null; }).filter(Boolean);
+      const fotos = []; let imagens = 0;
+      try {
+        const ops = await pg.getOperatorList();
+        let ctm = [1, 0, 0, 1, 0, 0]; const pilha = [];
+        for (let k = 0; k < ops.fnArray.length; k++) {
+          const fn = ops.fnArray[k], a = ops.argsArray[k];
+          if (fn === O.save) pilha.push(ctm); else if (fn === O.restore) ctm = pilha.pop() || ctm; else if (fn === O.transform) ctm = mult(ctm, a);
+          else if (IMG.has(fn)) {
+            imagens++;
+            let im = null; const nm = a && a[0];
+            try { im = typeof nm === 'string' ? (pg.objs.has(nm) ? pg.objs.get(nm) : pg.commonObjs.has(nm) ? pg.commonObjs.get(nm) : null) : nm; } catch (e) {}
+            if (!im || !(im.width >= 200 && im.height >= 200) || !(im.kind === 2 || (im.bitmap && !im.data))) continue;
+            const f = {k: 'p' + i + '_' + fotos.length, pagina: i, y: ctm[5] + Math.max(0, ctm[3]), w: im.width, h: im.height, hash: dhash(im)};
+            fotos.push(f);
+            if (opts.aoFoto) await opts.aoFoto(f, im);
+          }
+        }
+      } catch (e) {}
+      paginas.push({n: i, linhas: ls.map(l => l.s), cab, fotos, imagens});
       pg.cleanup && pg.cleanup();
     }
     await doc.destroy();
@@ -79,7 +115,7 @@
       for (const raw of p.linhas) {
         const l = raw.trim();
         let m;
-        if ((m = /^Despesa #(\d+)/.exec(l))) { fecha(); d = {id: m[1], data_doc: '', usuario: '', conta: '', valor: 0, centro: '', categoria: '', fornecedor: '', obs: '', fotos: 0, recibo_url: '', pagina: p.n}; teveNestaPagina = d; campo = 'cab'; continue; }
+        if ((m = /^Despesa #(\d+)/.exec(l))) { fecha(); d = {id: m[1], data_doc: '', usuario: '', conta: '', valor: 0, centro: '', categoria: '', fornecedor: '', obs: '', fotos: 0, fotos_ref: [], fotos_hash: [], recibo_url: '', pagina: p.n}; teveNestaPagina = d; campo = 'cab'; continue; }
         if (!d) continue;
         if (campo === 'cab' && (m = /^(\d\d\/\d\d\/\d{4})\s*-\s*(.+)$/.exec(l))) { d.data_doc = m[1]; d.usuario = titulo(m[2]); continue; }
         if (campo === 'cab' && (m = /^(.+?)\s*-\s*BRL\s*([\d.]+,\d\d)\s*-\s*\((.*?)\)\s*-\s*(.*)$/.exec(l))) { d.conta = m[1].trim(); d.valor = num(m[2]); d.centro = m[3]; d.categoria = m[4].trim(); continue; }
@@ -90,11 +126,21 @@
         if (campo === 'desc') d.fornecedor += ' ' + l;
         else if (campo === 'obs') d.obs += ' ' + l;
       }
-      // a foto do comprovante fica na página da despesa (ou nas seguintes, até a próxima despesa)
-      const alvo = teveNestaPagina || d;
-      if (alvo && p.imagens) alvo.fotos += p.imagens;
+      // PDF sem posição das fotos (formato antigo): conta as imagens da página
+      if (!p.fotos) { const alvo = teveNestaPagina || d; if (alvo && p.imagens) alvo.fotos += p.imagens; }
     }
     fecha();
+    // cada foto vai para a despesa cujo cabeçalho está acima dela (na mesma página ou na anterior)
+    const porId = new Map(r.despesas.map(x => [x.id, x]));
+    let atual = null;
+    for (const p of paginas) {
+      if (!p.fotos) continue;
+      const ev = [...(p.cab || []).map(c => ({y: c.y + 0.5, c})), ...p.fotos.map(f => ({y: f.y, f}))].sort((a, b) => b.y - a.y);
+      for (const e of ev) {
+        if (e.c) atual = porId.get(e.c.id) || atual;
+        else if (atual) { atual.fotos++; atual.fotos_ref.push(e.f.k); if (e.f.hash) atual.fotos_hash.push(e.f.hash); }
+      }
+    }
     if (!r.despesas.length) throw new Error('nenhuma "Despesa #" encontrada no PDF.');
     // período: datas plausíveis (até 60 dias antes da criação e não depois do último movimento); erros de digitação viram achado
     const ini = r.linha_tempo[0] && iso(r.linha_tempo[0].data), fim = r.linha_tempo.length ? iso(r.linha_tempo[r.linha_tempo.length - 1].data) : iso(r.emitido_em);
@@ -161,6 +207,23 @@
         else if (d.valor && ks.has(chave(d))) marca(d, 'Alto', 'duplicada outro', 'Mesmo fornecedor, valor e data da despesa #' + ks.get(chave(d)) + ' do relatório #' + o.relatorio + '.', 'Conferir os comprovantes dos dois relatórios.', 'duplicada com #' + o.relatorio);
       }
     }
+    // a mesma foto de comprovante em duas despesas (deste relatório ou de outro já importado)
+    const fotosVistas = [];
+    for (const d of D) for (const h of d.fotos_hash || []) {
+      const igual = fotosVistas.find(v => v.d !== d && hamming(v.h, h) <= 2);
+      if (igual && !(d.regras_foto || []).includes(igual.d.id)) { (d.regras_foto ||= []).push(igual.d.id); marca(d, 'Alto', 'foto repetida', 'A foto do comprovante é a mesma da despesa #' + igual.d.id + ' deste relatório.', 'Glosar: o mesmo cupom não pode justificar duas despesas.', 'mesma foto da #' + igual.d.id); }
+      fotosVistas.push({d, h});
+    }
+    for (const o of outros) {
+      if (String(o.relatorio) === String(r.relatorio)) continue;
+      const hs = (o.despesas || []).flatMap(x => (x.fotos_hash || []).map(h => ({id: x.id, h})));
+      if (!hs.length) continue;
+      for (const d of D) {
+        const igual = (d.fotos_hash || []).map(h => hs.find(v => hamming(v.h, h) <= 2)).find(Boolean);
+        if (igual && String(igual.id) !== String(d.id)) marca(d, 'Alto', 'foto repetida', 'A foto do comprovante é a mesma da despesa #' + igual.id + ' do relatório #' + o.relatorio + '.', 'Glosar: o mesmo cupom não pode ser reembolsado duas vezes.', 'mesma foto do #' + o.relatorio);
+      }
+    }
+    for (const d of D) delete d.regras_foto;
     // compras fracionadas: 3+ compras no mesmo fornecedor no mesmo dia
     const fr = {}; D.forEach(d => { if (d.valor && !/combust|estacion|taxi|uber/i.test(d.conta)) (fr[norm(d.fornecedor).slice(0, 18) + '|' + d.data_doc] ||= []).push(d); });
     Object.values(fr).filter(g => g.length >= 3).forEach(g => g.forEach(d => marca(d, 'Médio', 'fracionada', g.length + ' compras no mesmo fornecedor no dia ' + d.data_doc + ' (' + brl(g.reduce((s, x) => s + x.valor, 0)) + ' somadas).', 'Comprar de uma vez, com orçamento; conferir se não é o mesmo cupom dividido.')));
@@ -183,7 +246,7 @@
     const TIT = {'sem comprovante': 'Despesas sem comprovante', 'valor zerado': 'Lançamentos com valor zerado', adiantamento: 'Adiantamento pago como reembolso', 'serviço alto': 'Serviço de terceiro acima de R$ 1.000 por reembolso',
       'serviço': 'Serviços de terceiros por reembolso', 'combustível sem placa': 'Abastecimentos sem placa/hodômetro', 'conta de imóvel': 'Contas de imóvel/consumo', hospedagem: 'Hospedagem', 'alimentação': 'Alimentação',
       'sem loja': 'Sem loja/OS informada', 'data impossível': 'Data do documento depois do envio', antiga: 'Despesas antigas', domingo: 'Despesas em domingo', duplicada: 'Duplicadas no relatório', 'duplicada outro': 'Duplicadas com outro relatório', 'relançada': 'Despesa já paga em outro relatório',
-      fracionada: 'Compras fracionadas no mesmo dia', 'abastecimento repetido': 'Mais de um abastecimento no dia'};
+      fracionada: 'Compras fracionadas no mesmo dia', 'foto repetida': 'Mesma foto de comprovante em duas despesas', 'abastecimento repetido': 'Mais de um abastecimento no dia'};
     const achados = Object.values(grupos).map(g => ({risco: g.risco, titulo: TIT[g.regra] || g.regra, ref: g.ids.length + ' despesa(s): ' + g.ids.slice(0, 12).join(', ') + (g.ids.length > 12 ? '…' : ''), valor: Math.round(g.valor * 100) / 100,
       evidencia: [...g.textos].slice(0, 3).join(' ') + (g.textos.size > 3 ? ' …' : ''), acao: g.acao}));
     // relatório como um todo
@@ -202,7 +265,7 @@
     const contas = {}; D.forEach(d => contas[d.conta] = (contas[d.conta] || 0) + d.valor);
     const lojas = {}; D.forEach(d => { if (d.loja !== '—') { const l = lojas[d.loja_num ?? d.loja] ||= {loja: d.loja, num: d.loja_num, valor: 0, n: 0}; l.valor += d.valor; l.n++; } });
     const placas = new Set(D.map(d => d.placa).filter(Boolean));
-    r.kpis = {total, soma, retido, liberavel: Math.round((total - retido) * 100) / 100, duplicados: D.filter(d => d.regras.some(x => /duplicada|relançada/.test(x))).length,
+    r.kpis = {total, soma, retido, liberavel: Math.round((total - retido) * 100) / 100, duplicados: D.filter(d => d.regras.some(x => /duplicada|relançada|foto repetida/.test(x))).length, fotos: D.reduce((s, d) => s + (d.fotos || 0), 0),
       sem_loja: D.filter(d => d.loja === '—').length, veiculos: placas.size, abastecimentos: combD.length, combustivel: Math.round(combD.reduce((s, d) => s + d.valor, 0) * 100) / 100,
       sem_comprovante: D.filter(d => d.regras.includes('sem comprovante')).length, hodometro: 0, comb_sem_comprovacao: 0};
     r.contas = Object.entries(contas).map(([conta, valor]) => ({conta, valor: Math.round(valor * 100) / 100})).sort((a, b) => b.valor - a.valor);
@@ -215,12 +278,12 @@
       `Relatório #${r.relatorio} de ${r.solicitante || 'solicitante não identificado'}: ${D.length} despesas de ${r.periodo_ini ? r.periodo_ini.split('-').reverse().join('/') : '?'} a ${r.periodo_fim ? r.periodo_fim.split('-').reverse().join('/') : '?'}, total de ${brl(total)} (situação no VExpenses: ${r.situacao_origem || '—'}${aprov ? ', aprovado por ' + aprov : ''}).`,
       retido ? `Reter ${brl(retido)} (${D.filter(d => d.reter).length} despesas) até comprovar: ${[...new Set(D.filter(d => d.reter).map(d => d.reter))].slice(0, 4).join('; ')}. O restante, ${brl(total - retido)}, pode ser liberado depois das correções indicadas.` : `Nenhuma despesa precisa ser retida pela leitura automática; ${brl(total)} liberáveis depois das correções indicadas.`,
       `${r.kpis.sem_loja} de ${D.length} despesas não dizem a loja nem a OS; ${combD.length} abastecimentos somam ${brl(r.kpis.combustivel)}${placas.size ? ' em ' + placas.size + ' placa(s) informada(s)' : ' sem nenhuma placa informada'}. ${nAlto ? nAlto + ' achado(s) de risco alto.' : 'Sem achado de risco alto.'}`,
-      'Leitura automática do PDF do VExpenses: valores, datas, observações e presença do comprovante. O conteúdo das fotos (itens do cupom, hora, placa no cupom) precisa ser conferido nas despesas marcadas.'
+      'Leitura automática do PDF do VExpenses: valores, datas, observações e fotos dos comprovantes (a mesma foto em duas despesas é apontada). Itens do cupom, OS escrita na foto e coerência com a manutenção vêm da leitura das fotos por IA, na tela de cada despesa.'
     ];
     return r;
   }
 
-  const api = {lerPaginas, interpretar, auditar, lojaDe, osDe, norm,
-    async lerPdf(pdfjs, dados, nome, outros) { return auditar(interpretar(await lerPaginas(pdfjs, dados), nome), outros); }};
+  const api = {lerPaginas, interpretar, auditar, lojaDe, osDe, norm, dhash, hamming,
+    async lerPdf(pdfjs, dados, nome, outros, opts) { return auditar(interpretar(await lerPaginas(pdfjs, dados, opts), nome), outros); }};
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else raiz.LeitorVExpenses = api;
 })(typeof window !== 'undefined' ? window : globalThis);

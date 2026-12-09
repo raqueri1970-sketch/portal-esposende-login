@@ -6,7 +6,9 @@
 <title>Auditoria de Despesas e OS</title>
 <meta name="theme-color" content="#0b1020">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="leitor-vexpenses.js?v=20261209"></script>
+<script src="leitor-vexpenses.js?v=20261209-2"></script>
+<script src="../rh-apontamentos.js?v=20261209-2"></script>
+<script src="fotos-ia.js?v=20261209-2"></script>
 <link rel="stylesheet" href="../obras/obras-contas-pagar/comum.css?v=20261025-15">
 <style>
 /* Auditoria de Despesas: cards por relatório e, dentro dele, um card para cada parte da auditoria */
@@ -52,6 +54,28 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .imp .ok{color:#86efac}.imp .er{color:#fca5a5}.imp .ag{color:var(--mut)}
 .osl{background:var(--bg2);border-radius:10px;padding:8px 10px;display:grid;gap:5px;font-size:12.5px}
 .osl .it{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}.osl input{width:120px;padding:5px 8px;font-size:12.5px}
+/* fotos dos comprovantes, leitura por IA e painel (prefixo adp-) */
+.adp-fotos{display:flex;gap:6px;flex-wrap:wrap}.adp-fotos img{width:78px;height:96px;object-fit:cover;border-radius:8px;border:1px solid var(--line2);cursor:zoom-in;background:var(--bg2)}
+.adp-fotos img.adp-x{cursor:default;opacity:.4}.adp-semfoto{font-size:12px;color:var(--mut)}
+.adp-lb{position:fixed;inset:0;z-index:50;background:rgba(3,7,18,.88);display:none;flex-direction:column;align-items:center;justify-content:center;padding:12px}.adp-lb.on{display:flex}
+.adp-lbbar{display:flex;gap:8px;align-items:center;margin-bottom:10px;color:#fff}.adp-lbimg{flex:1;display:flex;align-items:center;justify-content:center;width:100%;overflow:auto}
+.adp-lbimg img{max-width:96vw;max-height:84vh;transition:transform .2s;border-radius:6px}.adp-lbimg img.adp-de-lado{max-width:84vh;max-height:96vw}
+.adp-ia{background:var(--bg2);border-radius:10px;padding:9px 10px;display:grid;gap:6px;font-size:12.5px}.adp-ia0{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.adp-iahd{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.adp-iahd .adp-mini{margin-left:auto}
+.adp-mini{padding:3px 9px;font-size:12px}.adp-ia dl{grid-template-columns:84px 1fr}
+.adp-it{width:100%;font-size:12px}.adp-it td,.adp-it th{padding:3px 4px}.adp-alm{font-size:11px;color:var(--mut)}.adp-alm.tem{color:#fcd34d}
+.adp-ap{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.adp-rel{display:grid;grid-template-columns:150px 1fr 60px;gap:10px;align-items:center;font-size:13px;margin:6px 0;cursor:pointer;border-radius:8px;padding:2px 4px}.adp-rel:hover,.adp-rel.on,.adp-clic.on{background:rgba(59,130,246,.12)}
+.adp-clic{cursor:pointer;border-radius:8px}
+.adp-st{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--bg2)}.adp-st i,.adp-leg i{display:block}.adp-big{height:22px;margin:6px 0}
+.g-a{background:var(--bad)}.g-m{background:var(--warn)}.g-t{background:#38bdf8}.g-o{background:var(--ok)}
+.adp-leg{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin-top:6px}.adp-leg span{display:flex;gap:5px;align-items:center}.adp-leg i{width:10px;height:10px;border-radius:3px}
+.adp-fila{display:grid;grid-template-columns:72px 1fr;gap:10px;cursor:pointer;border-top:3px solid var(--warn);font-size:13px}.adp-fila.alta{border-top-color:var(--bad)}.adp-fila:hover{border-color:var(--pri)}
+.adp-fila img,.adp-fila .adp-sem{width:72px;height:92px;object-fit:cover;border-radius:8px;background:var(--bg2);font-size:11px;color:var(--mut);display:flex;align-items:center;justify-content:center;text-align:center}
+.adp-v{font-weight:800;font-size:16px;font-variant-numeric:tabular-nums}
+.adp-modal{max-width:980px;width:100%;max-height:88vh;overflow:auto}.adp-lin{cursor:pointer}.adp-lin:hover td{background:rgba(59,130,246,.10)}
+.adp-pisca{outline:3px solid var(--pri);outline-offset:2px}
+@media (max-width:560px){.adp-rel{grid-template-columns:1fr 52px}.adp-rel .adp-st{grid-column:1/-1;grid-row:2}}
 @media (max-width:560px){.tl li{grid-template-columns:44px 1fr}.tl li>span:last-child{grid-column:2}.hbar{grid-template-columns:1fr auto}.hbar .bt{grid-column:1/-1;grid-row:2}}
 @media print{.nav,.row .btn,#vLista,.filtros{display:none!important}body{background:#fff;color:#000}.card{break-inside:avoid}}
 </style>
@@ -81,9 +105,10 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
     </div>
   </div>
 
-  <div class="tabs" id="abas" style="margin-top:16px"><button class="on" data-t="tDesp" onclick="aba('tDesp')">Relatórios de despesas</button><button data-t="tOS" onclick="aba('tOS')">Ordens de serviço</button></div>
+  <div class="tabs" id="abas" style="margin-top:16px"><button class="on" data-t="tPainel" onclick="aba('tPainel')">⚑ Painel</button><button data-t="tDesp" onclick="aba('tDesp')">Relatórios de despesas</button><button data-t="tOS" onclick="aba('tOS')">Ordens de serviço</button></div>
   <div class="drop" id="drop" onclick="$('fImp').click()">Arraste aqui os <b>PDFs do VExpenses</b> (pode ser vários de uma vez) — ou o .json da auditoria / da carteira de OS.<div class="imp" id="impLog"></div></div>
-  <div id="tDesp">
+  <div id="tPainel"><div class="card vazio" style="margin-top:16px">Carregando…</div></div>
+  <div id="tDesp" class="hidden">
   <div id="vLista">
     <h2>Relatórios auditados</h2>
     <div class="grid" id="kGeral"></div>
@@ -133,7 +158,7 @@ async function sair() { await sb.auth.signOut(); location.reload(); }
 
 let PAY = {}; // relatório -> payload (para cruzar duplicidade entre relatórios e ligar despesas às OS)
 async function carregar() {
-  await carregarOS();
+  await Promise.all([carregarOS(), iaStatus(), carregarAlmox().catch(() => null)]);
   const {data, error} = await sb.from('aud_despesas_relatorios')
     .select('relatorio,titulo,solicitante,periodo_ini,periodo_fim,total,retido,qtd_despesas,qtd_alto,status,importado_em,atualizado_em,payload')
     .order('periodo_fim', {ascending: false});
@@ -141,6 +166,7 @@ async function carregar() {
   LISTA = data || [];
   PAY = Object.fromEntries(LISTA.map(r => [r.relatorio, r.payload]));
   if (OSD) { renderOS(OSD.payload, OSD.snapshot); if (location.hash === '#os') aba('tOS'); }
+  renderPainel();
   const tot = LISTA.reduce((s, r) => s + Number(r.total), 0), ret = LISTA.reduce((s, r) => s + Number(r.retido), 0);
   const todas = LISTA.flatMap(r => (r.payload.despesas || []));
   const ligadas = todas.filter(d => temOS(d)).length;
@@ -151,7 +177,7 @@ async function carregar() {
     ['Achados de risco alto', LISTA.reduce((s, r) => s + r.qtd_alto, 0), 'somando todos os relatórios', 'k-pagar'],
     ['Despesas ligadas a OS', ligadas + ' de ' + todas.length, OSD ? 'pela loja ou pelo nº da OS' : 'importe a carteira de OS para ligar', ligadas < todas.length / 2 ? 'k-pagar' : 'k-ok']
   ].map(([l, v, n, c]) => `<div class="card kpi ${c}"><div class="l">${l}</div><div class="v">${v}</div><div class="n">${n}</div></div>`).join('');
-  if (!LISTA.length) { $('lista').innerHTML = `<div class="card vazio">Nenhum relatório ainda. Arraste os PDFs do VExpenses no quadro acima ou use <b>Importar arquivos</b>.</div>`; $('det').innerHTML = ''; return; }
+  if (!LISTA.length) { renderPainel(); $('lista').innerHTML = `<div class="card vazio">Nenhum relatório ainda. Arraste os PDFs do VExpenses no quadro acima ou use <b>Importar arquivos</b>.</div>`; $('det').innerHTML = ''; return; }
   $('lista').innerHTML = LISTA.map(r => `<div class="card rel${ATUAL && ATUAL.relatorio === r.relatorio ? ' on' : ''}" data-rel="${esc(r.relatorio)}" tabindex="0" onclick="abrir('${esc(r.relatorio)}')" onkeydown="if(event.key==='Enter')abrir('${esc(r.relatorio)}')">
       <div class="row" style="justify-content:space-between"><span class="mut small">#${esc(r.relatorio)} · ${dBR(r.periodo_ini)} a ${dBR(r.periodo_fim)}</span><span>${r.payload.origem === 'pdf' ? chip('PDF', 'st') : ''} ${chip(r.status, 'st')}</span></div>
       <div class="rtit">${esc(r.titulo)}</div><div class="mut small">${esc(r.solicitante || '')}${r.payload.situacao_origem ? ' · VExpenses: ' + esc(r.payload.situacao_origem) : ''}</div>
@@ -160,13 +186,14 @@ async function carregar() {
       <div class="lin"><span>${r.qtd_despesas} despesas · ${(r.payload.despesas || []).filter(temOS).length} com OS</span><span>${chip(r.qtd_alto + ' risco alto', 'r-alto')}</span></div></div>`).join('');
   const alvo = (ATUAL && ATUAL.relatorio) || (location.hash.match(/^#r(\d+)$/) || [])[1] || LISTA[0].relatorio;
   abrir(alvo, true);
+  if (!carregar.feito) { carregar.feito = true; if (/^#r\d+$/.test(location.hash)) aba('tDesp'); }
 }
 
 function abrir(rel, silencioso) {
   const data = LISTA.find(r => r.relatorio === String(rel)) || LISTA[0];
   if (!data) { if (!silencioso) toast('Relatório não encontrado.'); return; }
   ATUAL = data; document.querySelectorAll('.rel').forEach(e => e.classList.toggle('on', e.dataset.rel === data.relatorio));
-  try { if (location.hash !== '#os') history.replaceState(null, '', '#r' + data.relatorio); } catch (e) {}
+  try { if ($('tDesp') && !$('tDesp').classList.contains('hidden')) history.replaceState(null, '', '#r' + data.relatorio); } catch (e) {}
   render(data);
   if (!silencioso) $('det').scrollIntoView({behavior: 'smooth', block: 'start'});
 }
@@ -204,13 +231,19 @@ async function importar(files) {
     const f = files[i]; st(i, 'lendo…', 'ag');
     try {
       if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
-        const p = await LeitorVExpenses.lerPdf(await leitorPdf(), new Uint8Array(await f.arrayBuffer()), f.name, outros);
+        const blobs = new Map();
+        const p = await LeitorVExpenses.lerPdf(await leitorPdf(), new Uint8Array(await f.arrayBuffer()), f.name, outros,
+          {aoFoto: async (ft, im) => { const b = await fotoBlob(im); if (b) blobs.set(ft.k, b); }});
         const ex = PAY[p.relatorio];
         if (ex && ex.origem !== 'pdf') { st(i, `#${p.relatorio} já tem auditoria detalhada (.json): mantida`, 'ag'); continue; }
-        if (ex) { const m = new Map((ex.despesas || []).map(d => [d.id, d.os_manual])); p.despesas.forEach(d => { const o = m.get(d.id); if (o && o.length) d.os_manual = o; }); }
+        // reimportação: mantém OS vinculadas à mão e a leitura por IA (se a foto é a mesma)
+        if (ex) { const m = new Map((ex.despesas || []).map(d => [String(d.id), d])); p.despesas.forEach(d => { const o = m.get(String(d.id)); if (!o) return;
+          if (o.os_manual && o.os_manual.length) d.os_manual = o.os_manual;
+          if (o.leitura && String(o.fotos_hash || '') === String(d.fotos_hash || '')) d.leitura = o.leitura; }); }
+        const env = blobs.size ? await enviarFotos(p, blobs, (n, t) => st(i, `guardando fotos ${n}/${t}…`, 'ag')) : {enviadas: 0, erros: 0};
         await salvarRel(p);
         const k = outros.findIndex(o => o.relatorio === p.relatorio); if (k >= 0) outros.splice(k, 1); outros.push({relatorio: p.relatorio, despesas: p.despesas});
-        st(i, `#${p.relatorio} · ${p.despesas.length} despesas · ${brl(p.kpis.total)} · reter ${brl(p.kpis.retido)}`, 'ok'); ok++; ultimo = p.relatorio;
+        st(i, `#${p.relatorio} · ${p.despesas.length} despesas · ${brl(p.kpis.total)} · reter ${brl(p.kpis.retido)} · ${env.enviadas} foto(s)${env.erros ? ` (${env.erros} não subiram: ${env.msg})` : ''}`, env.erros ? 'er' : 'ok'); ok++; ultimo = p.relatorio;
       } else {
         let p; try { p = JSON.parse(await f.text()); } catch (e) { throw new Error('não é PDF nem JSON válido'); }
         if (p.tipo === 'carteira_os') { await importarOS(p); st(i, 'carteira de OS de ' + dBR(p.snapshot), 'ok'); ok++; carteira = true; continue; }
@@ -222,7 +255,7 @@ async function importar(files) {
   }
   toast(ok + ' de ' + files.length + ' arquivo(s) importado(s).', 6000);
   if (ultimo) ATUAL = {relatorio: String(ultimo)};
-  await carregar(); if (carteira && !ultimo) aba('tOS');
+  await carregar(); if (carteira && !ultimo) aba('tOS'); else if (ultimo) aba('tPainel');
 }
 (function arrastar() {
   const z = $('drop');
@@ -240,7 +273,7 @@ function numLoja(d) {   // "loja 35" = código 935 na carteira de OS
   return m ? Number(m[1]) % 100 || null : null;
 }
 const lojaDaOS = x => { const c = String(x.loja_cod ?? x.cod ?? '').replace(/\D/g, ''); if (!c) return null; const n = Number(c); return n >= 900 ? n - 900 : n; };
-const osNums = d => [...new Set([...(d.os_manual || []), ...(Array.isArray(d.os) ? d.os : [])].map(String))];
+const osNums = d => [...new Set([...(d.os_manual || []), ...(Array.isArray(d.os) ? d.os : []), ...osDaFoto(d)].map(String))];
 function osDaDespesa(d) {
   const L = (OSD && OSD.payload.os) || [], nums = osNums(d), n = numLoja(d);
   return {n, ligadas: nums.map(o => ({o, x: L.find(x => String(x.os) === o)})),
@@ -295,7 +328,7 @@ function render(r) {
   <div class="row" style="justify-content:space-between;margin-bottom:10px">
     <div class="small mut">${esc(p.solicitante)} · ${esc(p.centro_custo || '')}${p.projeto ? ' · ' + esc(p.projeto) : ''}${pdf ? ' · VExpenses: ' + esc(p.situacao_origem || '—') : ''}</div>
     <div class="row stbox"><label for="sSt" class="small mut">Situação</label><select id="sSt" onchange="mudarStatus(this.value)" class="btn">${STATUS.map(s => `<option${s === r.status ? ' selected' : ''}>${s}</option>`).join('')}</select>
-    <button class="btn" onclick="window.print()">Imprimir</button></div>
+    ${botaoLerTodas(p)}<button class="btn" onclick="window.print()">Imprimir</button></div>
   </div>
   <nav class="nav">${secoes.map(([id, t]) => `<a href="#${id}" onclick="event.preventDefault();$('${id}').scrollIntoView({behavior:'smooth'})">${t}</a>`).join('')}</nav>
   <div class="grid">
@@ -377,15 +410,16 @@ function render(r) {
     <div><label for="fRt">Retenção</label><select id="fRt" onchange="filtraDesp()"><option value="">Todas</option><option value="s">Só retidas</option></select></div>
     <div><label for="fOs">OS</label><select id="fOs" onchange="filtraDesp()"><option value="">Todas</option><option value="s">Com OS</option><option value="n">Sem OS</option></select></div>
     <div><label for="fBq">Buscar</label><input id="fBq" placeholder="fornecedor, placa, loja, OS…" oninput="filtraDesp()"></div><span class="small mut" id="nDesp"></span></div>
-  <div class="pgrid" id="gDesp">${D.map(d => `<div class="card dsp ach ${RC[d.risco]}" data-r="${d.risco}" data-c="${esc(d.conta)}" data-t="${d.reter ? 's' : ''}" data-o="${temOS(d) ? 's' : 'n'}" data-v="${Number(d.valor) || 0}">
+  <div class="pgrid" id="gDesp">${D.map(d => `<div class="card dsp ach ${RC[d.risco]}" id="dsp_${esc(d.id)}" data-r="${d.risco}" data-c="${esc(d.conta)}" data-t="${d.reter ? 's' : ''}" data-o="${temOS(d) ? 's' : 'n'}" data-v="${Number(d.valor) || 0}">
     <div class="hd"><div><div class="small mut">#${d.id} · ${esc(d.conta)}</div><b>${esc(d.fornecedor)}</b></div><div style="text-align:right"><div class="val">${brl(d.valor)}</div>${d.valor_cupom != null && d.valor_cupom !== d.valor ? `<div class="small" style="color:#fca5a5">cupom ${brl(d.valor_cupom)}</div>` : ''}</div></div>
-    <div class="row">${chip(d.risco, RK[d.risco])}${d.reter ? chip('Reter', 'r-alto') : ''}</div>
+    <div class="row">${chip(d.risco, RK[d.risco])}${d.reter ? chip('Reter', 'r-alto') : ''}${apFoto(d).filter(a => a.g === 'alta').length ? chip('Foto: alta', 'r-alto') : ''}</div>
+    ${miniFotos(d)}
     <dl><dt>Documento</dt><dd>${esc(d.data_doc)} ${esc(d.hora_doc || '')} · ${d.recibo_url ? `<a href="${esc(d.recibo_url)}" target="_blank" rel="noopener">recibo em PDF</a>` : esc(d.documento || '')}</dd>
     ${d.data_lanc && d.data_lanc !== d.data_doc ? `<dt>Lançada em</dt><dd>${esc(d.data_lanc)}</dd>` : ''}${d.cidade ? `<dt>Local</dt><dd>${esc(d.cidade)}</dd>` : ''}
     ${d.itens && d.itens !== d.obs ? `<dt>Itens</dt><dd>${esc(d.itens)}</dd>` : ''}${d.pagamento ? `<dt>Pagamento</dt><dd>${esc(d.pagamento)}</dd>` : ''}${d.placa && d.placa !== '—' ? `<dt>Placa</dt><dd>${esc(d.placa)}</dd>` : ''}<dt>Loja</dt><dd>${esc(d.loja || '—')}</dd>${d.obs ? `<dt>Observação</dt><dd>${esc(d.obs)}</dd>` : ''}</dl>
     <div class="achd">${esc(d.achado)}${d.reter ? `<br><b style="color:#fca5a5">Retido:</b> ${esc(d.reter)}` : ''}<br><b>Ação:</b> ${esc(d.acao)}</div>
-    ${blocoOS(d)}</div>`).join('')}</div>`;
-  if (tem.lojas) filtraLojas(); filtraDesp();
+    ${blocoIA(d)}${blocoOS(d)}</div>`).join('')}</div>`;
+  if (tem.lojas) filtraLojas(); filtraDesp(); preencherFotos($('det'));
 }
 function filtraAch() { const v = $('fAch').value; document.querySelectorAll('#gAch > div').forEach(e => e.hidden = !!v && e.dataset.r !== v); }
 function filtraLojas() { const r = $('fReg').value, q = $('fLoja').value.trim().toLowerCase(); let n = 0;
@@ -396,8 +430,9 @@ function filtraDesp() { const r = $('fRk').value, c = $('fCt').value, t = $('fRt
   $('nDesp').textContent = n + ' despesas · ' + brl(s); }
 // ===================== ORDENS DE SERVIÇO =====================
 let OSD = null;
-function aba(t) { ['tDesp', 'tOS'].forEach(x => $(x).classList.toggle('hidden', x !== t)); document.querySelectorAll('#abas button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
-  try { history.replaceState(null, '', t === 'tOS' ? '#os' : (ATUAL ? '#r' + ATUAL.relatorio : '#')); } catch (e) {} }
+function aba(t) { ['tPainel', 'tDesp', 'tOS'].forEach(x => $(x).classList.toggle('hidden', x !== t)); document.querySelectorAll('#abas button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  try { history.replaceState(null, '', t === 'tOS' ? '#os' : t === 'tPainel' ? '#painel' : (ATUAL ? '#r' + ATUAL.relatorio : '#')); } catch (e) {}
+  if (t === 'tPainel') renderPainel(); }
 async function carregarOS() {
   const {data, error} = await sb.from('aud_os_carteira').select('snapshot,fonte,abertas,fechadas_base,custo_previsto,payload,importado_em').order('snapshot', {ascending: false}).limit(1);
   if (error) { OSD = null; $('tOS').innerHTML = `<div class="card vazio" style="margin-top:16px">Não foi possível carregar as OS: ${esc(error.message)}</div>`; return; }
