@@ -8,7 +8,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="leitor-vexpenses.js?v=20261209-2"></script>
 <script src="../rh-apontamentos.js?v=20261209-2"></script>
-<script src="fotos-ia.js?v=20261209-4"></script>
+<script src="fotos-ia.js?v=20261209-5"></script>
 <link rel="stylesheet" href="../obras/obras-contas-pagar/comum.css?v=20261025-15">
 <style>
 /* Auditoria de Despesas: cards por relatório e, dentro dele, um card para cada parte da auditoria */
@@ -75,6 +75,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .adp-v{font-weight:800;font-size:16px;font-variant-numeric:tabular-nums}
 .adp-modal{max-width:980px;width:100%;max-height:88vh;overflow:auto}.adp-lin{cursor:pointer}.adp-lin:hover td{background:rgba(59,130,246,.10)}
 .adp-pisca{outline:3px solid var(--pri);outline-offset:2px}
+[hidden]{display:none!important}
 .adp-rev{display:flex;gap:6px;align-items:center;flex-wrap:wrap;border-top:1px dashed var(--line2);padding-top:8px;font-size:13px}.adp-rev.aprovado{opacity:.85}.adp-rev.reprovado b{color:#fca5a5}
 .adp-ok{border-color:rgba(34,197,94,.5)!important;color:#86efac}.adp-no{border-color:rgba(239,68,68,.5)!important;color:#fca5a5}
 .adp-revc{white-space:nowrap}.adp-revc .btn{margin:1px 2px}.adp-r-aprovado td{opacity:.55}.adp-r-reprovado td:first-child{box-shadow:inset 3px 0 0 var(--bad)}
@@ -168,6 +169,7 @@ async function carregar() {
   if (error) { if (/permission|policy|42501/i.test(error.message + error.code)) return mostrar('vSem'); $('lista').innerHTML = `<div class="card vazio">Não foi possível carregar: ${esc(error.message)}</div>`; return; }
   LISTA = data || [];
   PAY = Object.fromEntries(LISTA.map(r => [r.relatorio, r.payload]));
+  carregarSallamo(true).catch(() => null); // cruzamento com o Contas a Pagar, em segundo plano
   if (OSD) { renderOS(OSD.payload, OSD.snapshot); if (location.hash === '#os') aba('tOS'); }
   renderPainel();
   const tot = LISTA.reduce((s, r) => s + Number(r.total), 0), ret = LISTA.reduce((s, r) => s + Number(r.retido), 0);
@@ -560,7 +562,7 @@ function renderOS(p, snap) {
   <div class="small mut" style="margin-top:8px">Duplicadas entre as abertas: ${r.duplicadas.map(d => d[0] + ' = ' + d[1]).join(' · ') || '—'}</div>
 
   <h2 id="osLojas">Lojas</h2>
-  <div class="pgrid">${r.lojas.slice(0, 60).map(l => `<div class="card rel" onclick="$('fOLoja').value='${esc(l.cod)}';filtraOS();$('osLista').scrollIntoView({behavior:'smooth'})">
+  <div class="pgrid">${r.lojas.slice(0, 60).map(l => `<div class="card rel" style="cursor:pointer" title="Ver as OS abertas desta loja" onclick="osDaLoja('${esc(l.cod)}')">
     <div class="row" style="justify-content:space-between"><b>${esc(l.loja)}</b>${l.alta ? chip(l.alta + ' alta', 'r-alto') : ''}</div><div class="small mut">${esc(l.cidade)} · base ${esc(l.base)}</div>
     <div class="lin"><span>OS abertas</span><b>${l.os}</b></div><div class="lin"><span>Mais de 60 dias</span><b>${l.mais60}</b></div>
     <div class="lin"><span>Idade média</span><b>${nf(l.idade_media, 0)} dias</b></div><div class="lin"><span>Custo previsto</span><b>${brl(l.custo)}</b></div></div>`).join('')}</div>
@@ -572,6 +574,7 @@ function renderOS(p, snap) {
     <div><label for="fOPr">Prioridade</label><select id="fOPr" onchange="filtraOS()"><option value="">Todas</option><option>ALTA</option><option>MÉDIA</option><option>BAIXA</option></select></div>
     <div><label for="fOAl">Alerta</label><select id="fOAl" onchange="filtraOS()"><option value="">Todos</option>${als.map(x => `<option>${esc(x)}</option>`).join('')}</select></div>
     <div><label for="fOLoja">Loja ou busca</label><input id="fOLoja" placeholder="935, Natal, porta…" oninput="filtraOS()"></div><span class="small mut" id="nOS"></span></div>
+  <div class="card small mut" id="osVazio" hidden>Nenhuma OS com esses filtros. <button class="btn" onclick="limparFiltrosOS()">limpar filtros</button></div>
   <div class="pgrid" id="gOS">${L.map(x => `<div class="card dsp ach ${x.prioridade === 'ALTA' ? 'alto' : x.alertas.length ? 'medio' : 'baixo'}" data-of="${esc(x.oficina)}" data-sv="${esc(x.servico)}" data-pr="${esc(x.prioridade)}" data-al="${esc(x.alertas.join('|'))}" data-lj="${esc(x.loja_cod)}" data-c="${x.custo_previsto}">
     <div class="hd"><div><div class="small mut">OS ${esc(x.os)} · ${esc(x.oficina)} · ${esc(x.tipo_os)}</div><b>${esc(x.loja)}</b></div><div style="text-align:right"><div class="val">${brl(x.custo_previsto)}</div><div class="small mut">${x.dias} dias</div></div></div>
     <div class="row">${chip(x.prioridade, PRI[x.prioridade] || 'st')}${chip(x.servico, 'st')}${x.externa ? chip('externa', 'r-medio') : ''}</div>
@@ -588,7 +591,10 @@ function filtraOS() {
   document.querySelectorAll('#gOS > div').forEach(e => { const ok = (!of || e.dataset.of === of) && (!sv || e.dataset.sv === sv) && (!pr || e.dataset.pr === pr) && (!al || e.dataset.al.split('|').includes(al)) && (!q || e.dataset.lj === q || e.textContent.toLowerCase().includes(q));
     e.hidden = !ok; if (ok) { n++; s += Number(e.dataset.c) || 0; } });
   $('nOS').textContent = n + ' OS · ' + brl(s);
+  $('osVazio').hidden = n > 0;
 }
+function limparFiltrosOS() { ['fOOf', 'fOSv', 'fOPr', 'fOAl', 'fOLoja'].forEach(i => $(i).value = ''); filtraOS(); }
+function osDaLoja(cod) { ['fOOf', 'fOSv', 'fOPr', 'fOAl'].forEach(i => $(i).value = ''); $('fOLoja').value = cod; filtraOS(); $('osLista').scrollIntoView({behavior: 'smooth'}); }
 iniciar();
 </script>
 </body>
