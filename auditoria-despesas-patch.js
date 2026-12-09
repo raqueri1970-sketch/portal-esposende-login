@@ -2,7 +2,7 @@
    A tela fica em auditoria-despesas/ (mesma sessão do Portal; dados no Supabase com acesso de administrador, controladoria e diretoria). */
 (function(){
   if(window.__adespPortal)return;window.__adespPortal=true;
-  var V='20261209-2';
+  var V='20261209-3';
   var BASE=(function(){try{return new URL('./',document.currentScript.src).href}catch(e){return location.origin+'/portal-esposende-login/'}})();
   var URL_MOD=BASE+'auditoria-despesas/?v='+V;
   var MOD={icone:'🔎',menu:'Auditoria de Despesas e OS',titulo:'Auditoria de Despesas e OS',capa:BASE+'auditoria-despesas-capa.jpg?v='+V};

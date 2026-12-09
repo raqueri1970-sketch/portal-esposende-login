@@ -88,6 +88,13 @@ async function lerFoto(rel, id) {
   if (!data || !data.leitura) throw new Error((data && (data.detalhe || data.erro)) || 'sem resposta da IA');
   return data.leitura;
 }
+// Traduz os erros da conta da IA para o que o usuário precisa fazer.
+function erroIA(m) {
+  if (/credit balance|billing|purchase credits/i.test(m)) return 'a conta da IA está sem créditos. Compre créditos em console.anthropic.com → Plans & Billing e tente de novo.';
+  if (/x-api-key|invalid.*api.?key|authentication_error|\b401\b/i.test(m)) return 'a chave ANTHROPIC_API_KEY cadastrada no Supabase é inválida. Gere uma nova em console.anthropic.com e troque em Edge Functions → Secrets.';
+  if (/rate.?limit|\b429\b|overloaded|\b529\b/i.test(m)) return 'a IA está ocupada no momento; aguarde um minuto e tente de novo.';
+  return m;
+}
 const FILA_SALVAR = {};
 function salvarDepois(rel) {
   const p = PAY[rel];
@@ -107,7 +114,7 @@ async function lerUma(id, bt) {
   if (!d) return;
   if (bt) { bt.disabled = true; bt.textContent = 'Lendo…'; }
   try { d.leitura = await lerFoto(rel, id); await salvarDepois(rel); toast('Foto da despesa #' + id + ' lida.'); }
-  catch (e) { toast('Leitura da #' + id + ': ' + e.message, 8000); }
+  catch (e) { toast('Leitura da #' + id + ': ' + erroIA(e.message), 10000); }
   redesenhar();
 }
 let LENDO = null;
@@ -119,13 +126,13 @@ async function lerTodas() {
   await emLotes(D, 3, async d => {
     if (LENDO.parar) return;
     try { d.leitura = await lerFoto(rel, d.id); }
-    catch (e) { LENDO.erros++; LENDO.erro = e.message; if (/chave|ANTHROPIC|permiss|sem_permissao|ia_nao/i.test(e.message)) LENDO.parar = true; }
+    catch (e) { LENDO.erros++; LENDO.erro = erroIA(e.message); if (/chave|ANTHROPIC|permiss|sem_permissao|ia_nao|credit|billing|api.?key|authentication|\b40[13]\b/i.test(e.message)) LENDO.parar = true; }
     LENDO.feitas++; progresso();
     if (LENDO.feitas % 3 === 0) salvarDepois(rel);
   });
   await salvarDepois(rel);
   const L = LENDO; LENDO = null;
-  toast(`${L.feitas - L.erros} foto(s) lida(s)${L.erros ? ` · ${L.erros} com erro: ${L.erro}` : ''}.`, 9000);
+  toast(L.erros && L.feitas === L.erros ? `Nenhuma foto lida: ${L.erro}` : `${L.feitas - L.erros} foto(s) lida(s)${L.erros ? ` · ${L.erros} com erro: ${L.erro}` : ''}.`, 12000);
   redesenhar();
 }
 function progresso() { const e = $('adpLerTodas'); if (e && LENDO) e.textContent = `Lendo ${LENDO.feitas}/${LENDO.total}… (parar)`; }
