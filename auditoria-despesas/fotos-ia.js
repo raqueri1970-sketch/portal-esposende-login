@@ -157,6 +157,19 @@ async function carregarAlmox() {
   (data.consumo || []).forEach(c => (ALMOX.cons[c.i] ||= []).push(c));
   return ALMOX;
 }
+// cruzamento com o Sallamo (Contas a Pagar): a função do banco usa a última carga feita pela Auditoria Financeira
+let SAL = null;           // {cache, relatorios, despesas: {"rel:id": {...}}, porId: Map, solicitante_outros} | {erro}
+async function carregarSallamo(forcar) {
+  if (SAL && !forcar && !SAL.erro) return SAL;
+  SAL = {carregando: true, porId: new Map()};
+  const {data, error} = await sb.rpc('aud_despesas_cruzar_sallamo');
+  if (error || !data) SAL = {erro: error ? error.message : 'sem dados', porId: new Map()};
+  else SAL = {...data, porId: new Map(Object.entries(data.despesas || {}).map(([k, v]) => [k.split(':').pop(), v]))};
+  if (typeof redesenhar === 'function' && document.getElementById('tPainel')) redesenhar();
+  return SAL;
+}
+const dtBR = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '—';
+const titTxt = t => `cód. ${t.cod} · ${t.forn ? t.forn.trim() + ' · ' : ''}${brl(t.v)} · ${t.st || ''} ${dtBR(t.pag || t.venc)}${t.conta ? ' · ' + t.conta : ''}`;
 // item do cupom -> item do almoxarifado (a 1ª palavra tem de bater; 2 palavras quando houver; medida igual quando as duas tiverem)
 function noAlmox(desc) {
   if (!ALMOX || !ALMOX.est.length || !desc) return null;
@@ -286,6 +299,10 @@ function apsDaDespesa(d, comAprovados = false) {
   const add = (id, g, t, rec, txt, R) => { if (vistos.has(id)) return; vistos.add(id); if (!comAprovados && aprovado(d, id)) return; out.push({id, g, t, rec, txt, R, rev: revDe(d, id)}); };
   (d.regras || []).forEach(rg => { const m = REGRA[rg] || [d.risco === 'Alto' ? 'alta' : d.risco === 'Médio' ? 'media' : 'atencao', rg, d.acao]; add('r:' + rg, m[0], m[1], m[2], d.achado, Number(d.valor) || 0); });
   apFoto(d).forEach(a => add('f:' + a.k, a.g, a.t, RECF[a.k] || '', a.txt, a.R));
+  const sl = SAL && SAL.porId && SAL.porId.get(String(d.id));
+  if (sl) { const mesmos = sl.tit.filter(t => t.mesmo);
+    if (mesmos.length) add('s:mesmo', 'alta', 'Pago também no Contas a Pagar (Sallamo)', 'Conferir se é o mesmo documento; se for, glosar o reembolso ou cobrar o estorno do fornecedor.', 'Mesmo fornecedor e mesmo valor no Sallamo: ' + mesmos.map(titTxt).join('; '), Number(d.valor) || 0);
+    else add('s:forn', 'atencao', 'Fornecedor também pago pelo Contas a Pagar', 'Perguntar por que este fornecedor foi pago por reembolso; compra recorrente deve ir pelo fluxo de compras, com pedido e NF.', `${sl.n} título(s) do mesmo fornecedor no Sallamo (±60 dias), ${brl(sl.tot)}: ` + sl.tit.slice(0, 3).map(titTxt).join('; ') + (sl.n > 3 ? '…' : ''), Number(d.valor) || 0); }
   if ((d.fotos_paths || []).length && !d.leitura) add('f:sem_leitura', 'atencao', 'Fotos ainda não lidas pela IA', RECF.sem_leitura, 'aguardando leitura', 0);
   if (!osNums(d).length && !osDaFoto(d).length && !/combust|estacion|taxi|uber|aliment|hosped/i.test(d.conta || '') && d.valor > 0) add('f:sem_os', 'atencao', 'Compra sem número de OS', RECF.sem_os, 'nem na observação, nem na foto, nem vinculada', Number(d.valor) || 0);
   return out;
@@ -369,13 +386,43 @@ function irPara(rel, id) {
   aba('tDesp'); abrir(rel, true);
   setTimeout(() => { const e = $('dsp_' + id); if (e) { e.hidden = false; e.scrollIntoView({behavior: 'smooth', block: 'center'}); e.classList.add('adp-pisca'); setTimeout(() => e.classList.remove('adp-pisca'), 2400); } }, 60);
 }
+function salRelatorios() {
+  if (!SAL || !SAL.relatorios) return [];
+  return LISTA.filter(r => !PF.rel || r.relatorio === PF.rel).map(r => { const x = SAL.relatorios[r.relatorio] || {tit: [], tot: r.total}; return {rel: r.relatorio, r, tot: Number(x.tot) || 0, tit: x.tit || []}; });
+}
+function blocoSallamo(salR) {
+  if (!SAL || SAL.carregando) return '<div class="card small mut" id="adpSal" style="margin-top:14px">Cruzando com o Sallamo (Contas a Pagar)…</div>';
+  if (SAL.erro) return `<div class="card small mut" id="adpSal" style="margin-top:14px">Cruzamento com o Sallamo indisponível: ${esc(SAL.erro)} <button class="btn adp-mini" onclick="carregarSallamo(true)">tentar de novo</button></div>`;
+  if (!SAL.cache) return '<div class="card small mut" id="adpSal" style="margin-top:14px">Sem carga do Sallamo: abra a Auditoria Financeira e baixe o Contas a Pagar para cruzar os reembolsos.</div>';
+  const ids = new Set(despesasPainel().map(x => String(x.d.id)));
+  const desp = [...SAL.porId.entries()].filter(([id]) => ids.has(id)), mesmo = desp.filter(([, v]) => v.mesmo), outros = SAL.solicitante_outros || [];
+  const st = x => !x.tit.length ? chip('não localizado', 'r-medio') : x.tit.length > 1 ? chip(`pago ${x.tit.length}×`, 'r-alto') : chip('pago 1×', 'r-baixo');
+  return `<div class="card" id="adpSal" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Cruzamento com o Sallamo · Contas a Pagar</h3>
+    <span class="small mut">carga de ${new Date(SAL.cache.recebido_em).toLocaleString('pt-BR', {dateStyle: 'short', timeStyle: 'short'})} <button class="btn adp-mini" onclick="carregarSallamo(true)" title="Refaz o cruzamento com a última carga do Sallamo">↻</button></span></div>
+    <div class="small mut" style="margin:4px 0 10px">Cada reembolso deve aparecer pago uma única vez ao solicitante, pelo valor do relatório; e as compras do reembolso não podem ter sido pagas de novo, direto ao fornecedor.</div>
+    <div class="tw"><table><thead><tr><th>Relatório</th><th class="n">Valor</th><th>No Sallamo</th><th>Título(s)</th></tr></thead><tbody>
+    ${salR.map(x => `<tr${x.tit.length > 1 ? ' class="adp-r-reprovado"' : ''}><td>#${esc(x.rel)} <span class="mut">${dBR(x.r.periodo_fim)}</span></td><td class="n">${brl(x.tot)}</td><td>${st(x)}</td><td class="small">${x.tit.length ? x.tit.map(t => esc(titTxt(t))).join('<br>') : 'ainda sem título com este valor (não pago ou pago com outro valor)'}</td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="grid" style="margin-top:10px">
+      <div class="card kpi ${mesmo.length ? 't-vermelho' : 't-verde'}"><div class="l">Compra paga também ao fornecedor</div><div class="v">${mesmo.length}</div><div class="n">mesmo fornecedor e mesmo valor no Sallamo</div></div>
+      <div class="card kpi ${desp.length - mesmo.length ? 't-laranja' : 't-cinza'}"><div class="l">Fornecedor também no Contas a Pagar</div><div class="v">${desp.length - mesmo.length}</div><div class="n">despesa(s) de fornecedor que também recebe título direto</div></div>
+      <div class="card kpi ${outros.length ? 't-azul' : 't-cinza'}"><div class="l">Outros pagamentos ao solicitante</div><div class="v">${outros.length}</div><div class="n">${brl(outros.reduce((s, t) => s + Number(t.v || 0), 0))} sem relatório importado aqui</div></div>
+    </div>
+    ${outros.length ? `<details style="margin-top:8px"><summary class="small">Ver os ${outros.length} pagamentos ao solicitante sem relatório importado (importe esses PDFs para auditar)</summary><div class="tw" style="max-height:260px"><table><thead><tr><th>Cód.</th><th>Data</th><th class="n">Valor</th><th>Conta</th><th>Status</th></tr></thead><tbody>${outros.map(t => `<tr><td>${esc(t.cod)}</td><td>${dtBR(t.pag || t.venc)}</td><td class="n">${brl(t.v)}</td><td>${esc(t.conta || '')}</td><td>${esc(t.st || '')}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
+  </div>`;
+}
 function filtroPainel(k, v) { PF[k] = PF[k] === v ? '' : v; renderPainel(); }
 
 function renderPainel() {
   const el = $('tPainel'); if (!el) return;
   if (!LISTA.length) { el.innerHTML = '<div class="card vazio" style="margin-top:16px">Nenhum relatório ainda. Arraste os PDFs do VExpenses no quadro acima.</div>'; return; }
   const base = despesasPainel(), D = base.map(x => x.d);
-  const aps = RHAp.ordenar(apontamentosPainel(base));
+  const apsD = apontamentosPainel(base), salR = salRelatorios();
+  const dupl = salR.filter(x => x.tit.length > 1);
+  if (dupl.length && (!PF.g || PF.g === 'alta')) apsD.push({id: 's:relpago2', g: 'alta', t: 'Reembolso pago em duplicidade no Sallamo', n: dupl.length, u: 'relatório(s)', R: dupl.reduce((s, x) => s + x.tot * (x.tit.length - 1), 0),
+    rec: 'Bloquear novos pagamentos ao solicitante e pedir o estorno do valor pago a mais.', d: dupl.map(x => `#${x.rel} pago ${x.tit.length}× (${x.tit.map(t => 'cód. ' + t.cod).join(', ')})`).join('; ') + '.',
+    abrir: () => { const e = $('adpSal'); if (e) { e.scrollIntoView({behavior: 'smooth', block: 'start'}); e.classList.add('adp-pisca'); setTimeout(() => e.classList.remove('adp-pisca'), 2400); } }});
+  const aps = RHAp.ordenar(apsD);
   const tot = D.reduce((s, d) => s + Number(d.valor || 0), 0), ret = D.filter(d => d.reter && !aprovado(d, '*')).reduce((s, d) => s + Number(d.valor || 0), 0);
   const revs = D.flatMap(d => Object.values(d.revisoes || {})), nAp = revs.filter(r => r.s === 'aprovado').length, nRp = revs.filter(r => r.s === 'reprovado').length;
   const pendentes = D.filter(d => apsDaDespesa(d).some(a => a.g !== 'atencao' && !a.rev)).length;
@@ -439,6 +486,7 @@ function renderPainel() {
       ${alm.length ? `<div class="tw" style="max-height:300px"><table><thead><tr><th>Item do cupom</th><th>Loja</th><th class="n">Pago</th><th>No almoxarifado</th></tr></thead><tbody>${alm.sort((a, b) => b.a.R - a.a.R).slice(0, 40).map(x => `<tr class="adp-lin" onclick="irPara('${esc(x.r.relatorio)}','${esc(x.d.id)}')"><td>${esc(x.a.txt.split(' → ')[0])}</td><td>${esc(x.d.loja || '—')}</td><td class="n">${brl(x.a.R)}</td><td class="small">${esc(x.a.txt.split(' → ')[1] || '')}</td></tr>`).join('')}</tbody></table></div>`
       : `<div class="small mut">${lidas.length ? 'Nenhum item lido nas fotos existe com saldo no almoxarifado.' : 'Aparece depois da leitura das fotos: cada item do cupom é procurado no estoque do almoxarifado.'}</div>`}</div>
   </div>
+  ${blocoSallamo(salR)}
   <h2 style="margin-top:18px">Fila de auditoria · comece por aqui</h2>
   <div class="pgrid">${fila.length ? fila.map(x => `<div class="card adp-fila ${x.g === 3 ? 'alta' : 'media'}" onclick="irPara('${esc(x.r.relatorio)}','${esc(x.d.id)}')" tabindex="0" onkeydown="if(event.key==='Enter')this.click()">
       ${(x.d.fotos_paths || [])[0] ? `<img data-foto="${esc(x.d.fotos_paths[0])}" alt="Comprovante da despesa #${esc(x.d.id)}" loading="lazy">` : '<div class="adp-sem">sem foto</div>'}

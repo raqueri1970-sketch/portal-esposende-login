@@ -906,7 +906,7 @@ async function openPortal(){
   // RH / Folha: auditoria de faltas e atrasos, integrada ao menu do Portal.
   if(!perfilSemFolha())html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('faltas-atrasos-patch.js?v=20261203-8',location.href).href+'"></scr'+'ipt>');
   // Auditoria de Despesas e OS: card na visão geral (ao lado de Obras & Reformas) e item no menu Auditoria (tela auditoria-despesas/).
-  html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('auditoria-despesas-patch.js?v=20261209-4',location.href).href+'"></scr'+'ipt>');
+  html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('auditoria-despesas-patch.js?v=20261209-5',location.href).href+'"></scr'+'ipt>');
   // Módulos novos (Faltas e Atrasos, Auditoria Financeira, Segurança e CFTV, Patrimônio de Segurança, Consumo Loja):
   // card com capa na Visão Geral + grupo "Novos Módulos" no menu + Voltar ao Portal confiável. Substitui financeiro-patch; Faltas e Atrasos segue no patch próprio (versão lida dele).
   html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('modulos-novos-patch.js?v=20261116-4',location.href).href+'"></scr'+'ipt>');
