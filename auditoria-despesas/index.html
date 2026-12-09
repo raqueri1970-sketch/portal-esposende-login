@@ -8,7 +8,8 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="leitor-vexpenses.js?v=20261209-2"></script>
 <script src="../rh-apontamentos.js?v=20261209-2"></script>
-<script src="fotos-ia.js?v=20261209-5"></script>
+<script src="fotos-ia.js?v=20261209-6"></script>
+<script src="requisicoes.js?v=20261209-6"></script>
 <link rel="stylesheet" href="../obras/obras-contas-pagar/comum.css?v=20261025-15">
 <style>
 /* Auditoria de Despesas: cards por relatório e, dentro dele, um card para cada parte da auditoria */
@@ -102,15 +103,15 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
   <div class="top">
     <div><h1>🧾 Auditoria de Despesas</h1><div class="sub" id="quem"></div></div>
     <div class="row">
-      <button class="btn b-pri" onclick="$('fImp').click()" title="PDF do VExpenses (Despesas por Usuários), .json de relatório auditado ou da carteira de OS. Pode escolher vários de uma vez.">Importar arquivos</button>
-      <input id="fImp" type="file" multiple accept=".pdf,application/pdf,.json,application/json" class="hidden" onchange="importar([...this.files])">
+      <button class="btn b-pri" onclick="$('fImp').click()" title="PDF do VExpenses (Despesas por Usuários), planilha .xlsx de requisição de material do almoxarifado, .json de relatório auditado ou da carteira de OS. Pode escolher vários de uma vez.">Importar arquivos</button>
+      <input id="fImp" type="file" multiple accept=".pdf,application/pdf,.json,application/json,.xlsx,.xls" class="hidden" onchange="importar([...this.files])">
       <button class="btn" onclick="carregar()">Atualizar</button>
       <button class="btn" onclick="sair()">Sair</button>
     </div>
   </div>
 
-  <div class="tabs" id="abas" style="margin-top:16px"><button class="on" data-t="tPainel" onclick="aba('tPainel')">⚑ Painel</button><button data-t="tDesp" onclick="aba('tDesp')">Relatórios de despesas</button><button data-t="tOS" onclick="aba('tOS')">Ordens de serviço</button></div>
-  <div class="drop" id="drop" onclick="$('fImp').click()">Arraste aqui os <b>PDFs do VExpenses</b> (pode ser vários de uma vez) — ou o .json da auditoria / da carteira de OS.<div class="imp" id="impLog"></div></div>
+  <div class="tabs" id="abas" style="margin-top:16px"><button class="on" data-t="tPainel" onclick="aba('tPainel')">⚑ Painel</button><button data-t="tDesp" onclick="aba('tDesp')">Relatórios de despesas</button><button data-t="tOS" onclick="aba('tOS')">Ordens de serviço</button><button data-t="tReq" onclick="aba('tReq')">Requisições de material</button></div>
+  <div class="drop" id="drop" onclick="$('fImp').click()">Arraste aqui os <b>PDFs do VExpenses</b> (pode ser vários de uma vez) — a <b>planilha de requisição de material</b> (.xlsx) — ou o .json da auditoria / da carteira de OS.<div class="imp" id="impLog"></div></div>
   <div id="tPainel"><div class="card vazio" style="margin-top:16px">Carregando…</div></div>
   <div id="tDesp" class="hidden">
   <div id="vLista">
@@ -122,6 +123,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
   <div id="det"></div>
   </div>
   <div id="tOS" class="hidden"><div class="card vazio" style="margin-top:16px">Carregando…</div></div>
+  <div id="tReq" class="hidden"><div class="card vazio" style="margin-top:16px">Carregando…</div></div>
 </div>
 
 <div id="toast" class="toast"></div>
@@ -170,7 +172,9 @@ async function carregar() {
   LISTA = data || [];
   PAY = Object.fromEntries(LISTA.map(r => [r.relatorio, r.payload]));
   carregarSallamo(true).catch(() => null); // cruzamento com o Contas a Pagar, em segundo plano
+  carregarReq(true).then(() => { if (!$('tReq').classList.contains('hidden')) renderReq(); else if (!$('tPainel').classList.contains('hidden')) renderPainel(); }).catch(() => null);
   if (OSD) { renderOS(OSD.payload, OSD.snapshot); if (location.hash === '#os') aba('tOS'); }
+  if (location.hash === '#req') aba('tReq');
   renderPainel();
   const tot = LISTA.reduce((s, r) => s + Number(r.total), 0), ret = LISTA.reduce((s, r) => s + Number(r.retido), 0);
   const todas = LISTA.flatMap(r => (r.payload.despesas || []));
@@ -231,7 +235,7 @@ async function importar(files) {
   $('impLog').innerHTML = files.map((f, i) => `<div id="imp${i}"><span>${esc(f.name)}</span><span class="ag">na fila</span></div>`).join('');
   const st = (i, t, c) => { const e = $('imp' + i); if (e) { e.lastElementChild.className = c; e.lastElementChild.textContent = t; } };
   const outros = Object.entries(PAY).map(([relatorio, p]) => ({relatorio, despesas: p.despesas || []}));
-  let ok = 0, ultimo = null, carteira = false;
+  let ok = 0, ultimo = null, carteira = false, req = false;
   for (let i = 0; i < files.length; i++) {
     const f = files[i]; st(i, 'lendo…', 'ag');
     try {
@@ -250,6 +254,8 @@ async function importar(files) {
         await salvarRel(p);
         const k = outros.findIndex(o => o.relatorio === p.relatorio); if (k >= 0) outros.splice(k, 1); outros.push({relatorio: p.relatorio, despesas: p.despesas});
         st(i, `#${p.relatorio} · ${p.despesas.length} despesas · ${brl(p.kpis.total)} · reter ${brl(p.kpis.retido)} · ${env.enviadas} foto(s)${env.erros ? ` (${env.erros} não subiram: ${env.msg})` : ''}`, env.erros ? 'er' : 'ok'); ok++; ultimo = p.relatorio;
+      } else if (ehPlanilhaReq(f)) {
+        const r = await importarReq(f); st(i, `requisições de material · ${r.req} requisição(ões), ${r.itens} item(ns)`, 'ok'); ok++; req = true;
       } else {
         let p; try { p = JSON.parse(await f.text()); } catch (e) { throw new Error('não é PDF nem JSON válido'); }
         if (p.tipo === 'carteira_os') { await importarOS(p); st(i, 'carteira de OS de ' + dBR(p.snapshot), 'ok'); ok++; carteira = true; continue; }
@@ -261,7 +267,7 @@ async function importar(files) {
   }
   toast(ok + ' de ' + files.length + ' arquivo(s) importado(s).', 6000);
   if (ultimo) ATUAL = {relatorio: String(ultimo)};
-  await carregar(); if (carteira && !ultimo) aba('tOS'); else if (ultimo) aba('tPainel');
+  await carregar(); if (req && !ultimo && !carteira) aba('tReq'); else if (carteira && !ultimo) aba('tOS'); else if (ultimo) aba('tPainel');
 }
 (function arrastar() {
   const z = $('drop');
@@ -436,9 +442,9 @@ function filtraDesp() { const r = $('fRk').value, c = $('fCt').value, t = $('fRt
   $('nDesp').textContent = n + ' despesas · ' + brl(s); }
 // ===================== ORDENS DE SERVIÇO =====================
 let OSD = null;
-function aba(t) { ['tPainel', 'tDesp', 'tOS'].forEach(x => $(x).classList.toggle('hidden', x !== t)); document.querySelectorAll('#abas button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
-  try { history.replaceState(null, '', t === 'tOS' ? '#os' : t === 'tPainel' ? '#painel' : (ATUAL ? '#r' + ATUAL.relatorio : '#')); } catch (e) {}
-  if (t === 'tPainel') renderPainel(); }
+function aba(t) { ['tPainel', 'tDesp', 'tOS', 'tReq'].forEach(x => $(x).classList.toggle('hidden', x !== t)); document.querySelectorAll('#abas button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  try { history.replaceState(null, '', t === 'tOS' ? '#os' : t === 'tReq' ? '#req' : t === 'tPainel' ? '#painel' : (ATUAL ? '#r' + ATUAL.relatorio : '#')); } catch (e) {}
+  if (t === 'tPainel') renderPainel(); if (t === 'tReq') renderReq(); }
 async function carregarOS() {
   const {data, error} = await sb.from('aud_os_carteira').select('snapshot,fonte,abertas,fechadas_base,custo_previsto,payload,importado_em').order('snapshot', {ascending: false}).limit(1);
   if (error) { OSD = null; $('tOS').innerHTML = `<div class="card vazio" style="margin-top:16px">Não foi possível carregar as OS: ${esc(error.message)}</div>`; return; }

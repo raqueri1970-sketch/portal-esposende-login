@@ -28,3 +28,10 @@ as fotos aparecem e o botão de leitura fica desligado.
 **Almoxarifado:** `aud_almox_itens()` devolve o estoque e as entregas por loja (180 dias) do módulo Almoxarifado; cada
 item lido no cupom é procurado ali (com saldo → "comprado por reembolso, mas o almoxarifado tinha"). Nenhum dado de auditoria fica neste
 repositório (ver `.gitignore`). Ferramentas de geração ficam no repositório `sistema-de-auditoria` (`auditoria-despesas/ferramentas`).
+
+
+## Requisições de material do almoxarifado × OS
+- Aba **Requisições de material**: carregue a planilha "Requisição Material" (.xlsx) exportada do almoxarifado (botão próprio ou arrastando no quadro de importação). Fica guardada em `aud_req_material`; reimportar atualiza sem perder a revisão do auditor.
+- O nº da OS vem do campo **Obs** da requisição (ou é vinculado à mão na tela). Sem ele, o sistema procura na carteira de OS a OS aberta da mesma loja, antes da requisição, com tipo de serviço compatível com o material (pontua quantidade e palavras da reclamação).
+- Resultado por requisição: bate com a OS · não bate com a OS · sem nº de OS mas com OS compatível · sem OS compatível · manutenção sem loja/OS (CD) · consumo/limpeza (não é material de OS).
+- Apontamentos extras: OS de outra loja, mesmo material pedido de novo para a loja em menos de 30 dias e material requisitado que também foi comprado por reembolso (±30 dias, mesma loja). Entram no Painel e têm Aprovar/Reprovar.

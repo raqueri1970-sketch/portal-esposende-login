@@ -422,6 +422,8 @@ function renderPainel() {
   if (dupl.length && (!PF.g || PF.g === 'alta')) apsD.push({id: 's:relpago2', g: 'alta', t: 'Reembolso pago em duplicidade no Sallamo', n: dupl.length, u: 'relatório(s)', R: dupl.reduce((s, x) => s + x.tot * (x.tit.length - 1), 0),
     rec: 'Bloquear novos pagamentos ao solicitante e pedir o estorno do valor pago a mais.', d: dupl.map(x => `#${x.rel} pago ${x.tit.length}× (${x.tit.map(t => 'cód. ' + t.cod).join(', ')})`).join('; ') + '.',
     abrir: () => { const e = $('adpSal'); if (e) { e.scrollIntoView({behavior: 'smooth', block: 'start'}); e.classList.add('adp-pisca'); setTimeout(() => e.classList.remove('adp-pisca'), 2400); } }});
+  // requisições do almoxarifado × OS (não pertencem a um relatório: entram sem filtro de relatório/loja)
+  if (typeof apontamentosReq === 'function' && !PF.rel && !PF.loja) apsD.push(...apontamentosReq(PF.rev).filter(a => !PF.g || a.g === PF.g));
   const aps = RHAp.ordenar(apsD);
   const tot = D.reduce((s, d) => s + Number(d.valor || 0), 0), ret = D.filter(d => d.reter && !aprovado(d, '*')).reduce((s, d) => s + Number(d.valor || 0), 0);
   const revs = D.flatMap(d => Object.values(d.revisoes || {})), nAp = revs.filter(r => r.s === 'aprovado').length, nRp = revs.filter(r => r.s === 'reprovado').length;
@@ -458,7 +460,7 @@ function renderPainel() {
     ${PF.rel || PF.loja || PF.g ? `<button class="btn" onclick="PF={rel:'',loja:'',g:'',todos:false,rev:PF.rev};renderPainel()">Limpar filtros</button>` : ''}
     <span class="small mut">${D.length} despesas · ${brl(tot)}${IA && !IA.ia ? ' · leitura por IA desligada (falta a chave no Supabase)' : ''}${ALMOX && ALMOX.atualizado ? ' · almoxarifado de ' + dBR(ALMOX.atualizado) : ''}</span>
   </div>
-  <div id="adpAp">${RHAp.bloco(aps, {aberto: true, lim: PF.todos ? 999 : 8, titulo: 'Apontamentos de auditoria — reembolsos de facilities', nota: 'gerados das despesas, das fotos lidas por IA, da carteira de OS e do almoxarifado; clique num achado para ver as despesas. Achado é indício para apurar, não conclusão.'})}
+  <div id="adpAp">${RHAp.bloco(aps, {aberto: true, lim: PF.todos ? 999 : 8, titulo: 'Apontamentos de auditoria — reembolsos de facilities', nota: 'gerados das despesas, das fotos lidas por IA, da carteira de OS, do almoxarifado (requisições) e do Sallamo; clique num achado para ver as despesas. Achado é indício para apurar, não conclusão.'})}
     ${aps.length > 8 ? `<button class="btn" style="margin:-4px 0 12px" onclick="PF.todos=!PF.todos;renderPainel()">${PF.todos ? 'Mostrar só os 8 principais' : `Ver todos os ${aps.length} apontamentos`}</button>` : ''}</div>
   <div class="grid">
     <div class="card kpi t-vermelho"><div class="l">Reter até comprovar</div><div class="v">${brl(ret)}</div><div class="n">${tot ? nf(ret / tot * 100, 1) + '% de ' + brl(tot) : '—'}${comp ? '<br>' + comp : ''}</div></div>
