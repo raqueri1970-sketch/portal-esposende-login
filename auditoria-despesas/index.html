@@ -6,6 +6,7 @@
 <title>Auditoria de Despesas e OS</title>
 <meta name="theme-color" content="#0b1020">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="leitor-vexpenses.js?v=20261209"></script>
 <link rel="stylesheet" href="../obras/obras-contas-pagar/comum.css?v=20261025-15">
 <style>
 /* Auditoria de Despesas: cards por relatório e, dentro dele, um card para cada parte da auditoria */
@@ -45,6 +46,12 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .stbox label{display:inline;margin:0}.stbox select{width:auto;margin:0}
 .vazio{text-align:center;color:var(--mut);padding:28px}
 .parecer{border-left:4px solid var(--bad)}.parecer p{margin:0 0 8px;color:var(--txt2);max-width:85ch}
+.drop{border:2px dashed var(--line2);border-radius:14px;padding:16px;text-align:center;color:var(--mut);font-size:13.5px;margin-top:14px;cursor:pointer}
+.drop.on{border-color:var(--pri);color:var(--txt);background:rgba(59,130,246,.08)}
+.imp{display:grid;gap:4px;margin-top:10px;font-size:13px}.imp div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed var(--line);padding:4px 0}
+.imp .ok{color:#86efac}.imp .er{color:#fca5a5}.imp .ag{color:var(--mut)}
+.osl{background:var(--bg2);border-radius:10px;padding:8px 10px;display:grid;gap:5px;font-size:12.5px}
+.osl .it{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}.osl input{width:120px;padding:5px 8px;font-size:12.5px}
 @media (max-width:560px){.tl li{grid-template-columns:44px 1fr}.tl li>span:last-child{grid-column:2}.hbar{grid-template-columns:1fr auto}.hbar .bt{grid-column:1/-1;grid-row:2}}
 @media print{.nav,.row .btn,#vLista,.filtros{display:none!important}body{background:#fff;color:#000}.card{break-inside:avoid}}
 </style>
@@ -67,14 +74,15 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
   <div class="top">
     <div><h1>🧾 Auditoria de Despesas</h1><div class="sub" id="quem"></div></div>
     <div class="row">
-      <button class="btn" onclick="$('fImp').click()" title="Aceita o .json de um relatório de despesas auditado ou da carteira de OS">Importar arquivo</button>
-      <input id="fImp" type="file" accept=".json,application/json" class="hidden" onchange="importar(this.files[0])">
+      <button class="btn b-pri" onclick="$('fImp').click()" title="PDF do VExpenses (Despesas por Usuários), .json de relatório auditado ou da carteira de OS. Pode escolher vários de uma vez.">Importar arquivos</button>
+      <input id="fImp" type="file" multiple accept=".pdf,application/pdf,.json,application/json" class="hidden" onchange="importar([...this.files])">
       <button class="btn" onclick="carregar()">Atualizar</button>
       <button class="btn" onclick="sair()">Sair</button>
     </div>
   </div>
 
   <div class="tabs" id="abas" style="margin-top:16px"><button class="on" data-t="tDesp" onclick="aba('tDesp')">Relatórios de despesas</button><button data-t="tOS" onclick="aba('tOS')">Ordens de serviço</button></div>
+  <div class="drop" id="drop" onclick="$('fImp').click()">Arraste aqui os <b>PDFs do VExpenses</b> (pode ser vários de uma vez) — ou o .json da auditoria / da carteira de OS.<div class="imp" id="impLog"></div></div>
   <div id="tDesp">
   <div id="vLista">
     <h2>Relatórios auditados</h2>
@@ -123,35 +131,42 @@ async function entrar() {
 }
 async function sair() { await sb.auth.signOut(); location.reload(); }
 
-async function carregar() { carregarOS();
+let PAY = {}; // relatório -> payload (para cruzar duplicidade entre relatórios e ligar despesas às OS)
+async function carregar() {
+  await carregarOS();
   const {data, error} = await sb.from('aud_despesas_relatorios')
-    .select('relatorio,titulo,solicitante,periodo_ini,periodo_fim,total,retido,qtd_despesas,qtd_alto,status,importado_em,atualizado_em')
+    .select('relatorio,titulo,solicitante,periodo_ini,periodo_fim,total,retido,qtd_despesas,qtd_alto,status,importado_em,atualizado_em,payload')
     .order('periodo_fim', {ascending: false});
   if (error) { if (/permission|policy|42501/i.test(error.message + error.code)) return mostrar('vSem'); $('lista').innerHTML = `<div class="card vazio">Não foi possível carregar: ${esc(error.message)}</div>`; return; }
   LISTA = data || [];
+  PAY = Object.fromEntries(LISTA.map(r => [r.relatorio, r.payload]));
+  if (OSD) { renderOS(OSD.payload, OSD.snapshot); if (location.hash === '#os') aba('tOS'); }
   const tot = LISTA.reduce((s, r) => s + Number(r.total), 0), ret = LISTA.reduce((s, r) => s + Number(r.retido), 0);
+  const todas = LISTA.flatMap(r => (r.payload.despesas || []));
+  const ligadas = todas.filter(d => temOS(d)).length;
   $('kGeral').innerHTML = [
     ['Relatórios auditados', LISTA.length, 'no módulo', ''],
     ['Valor auditado', brl(tot), LISTA.reduce((s, r) => s + r.qtd_despesas, 0) + ' despesas', ''],
     ['Retido até comprovar', brl(ret), tot ? nf(ret / tot * 100, 1) + '% do auditado' : '—', 'k-bad'],
-    ['Achados de risco alto', LISTA.reduce((s, r) => s + r.qtd_alto, 0), 'somando todos os relatórios', 'k-pagar']
+    ['Achados de risco alto', LISTA.reduce((s, r) => s + r.qtd_alto, 0), 'somando todos os relatórios', 'k-pagar'],
+    ['Despesas ligadas a OS', ligadas + ' de ' + todas.length, OSD ? 'pela loja ou pelo nº da OS' : 'importe a carteira de OS para ligar', ligadas < todas.length / 2 ? 'k-pagar' : 'k-ok']
   ].map(([l, v, n, c]) => `<div class="card kpi ${c}"><div class="l">${l}</div><div class="v">${v}</div><div class="n">${n}</div></div>`).join('');
-  if (!LISTA.length) { $('lista').innerHTML = `<div class="card vazio">Nenhum relatório ainda. Use <b>Importar relatório</b> e escolha o arquivo .json gerado na auditoria.</div>`; $('det').innerHTML = ''; return; }
-  $('lista').innerHTML = LISTA.map(r => `<div class="card rel${ATUAL && ATUAL.relatorio === r.relatorio ? ' on' : ''}" tabindex="0" onclick="abrir('${esc(r.relatorio)}')" onkeydown="if(event.key==='Enter')abrir('${esc(r.relatorio)}')">
-      <div class="row" style="justify-content:space-between"><span class="mut small">#${esc(r.relatorio)} · ${dBR(r.periodo_ini)} a ${dBR(r.periodo_fim)}</span>${chip(r.status, 'st')}</div>
-      <div class="rtit">${esc(r.titulo)}</div><div class="mut small">${esc(r.solicitante || '')}</div>
+  if (!LISTA.length) { $('lista').innerHTML = `<div class="card vazio">Nenhum relatório ainda. Arraste os PDFs do VExpenses no quadro acima ou use <b>Importar arquivos</b>.</div>`; $('det').innerHTML = ''; return; }
+  $('lista').innerHTML = LISTA.map(r => `<div class="card rel${ATUAL && ATUAL.relatorio === r.relatorio ? ' on' : ''}" data-rel="${esc(r.relatorio)}" tabindex="0" onclick="abrir('${esc(r.relatorio)}')" onkeydown="if(event.key==='Enter')abrir('${esc(r.relatorio)}')">
+      <div class="row" style="justify-content:space-between"><span class="mut small">#${esc(r.relatorio)} · ${dBR(r.periodo_ini)} a ${dBR(r.periodo_fim)}</span><span>${r.payload.origem === 'pdf' ? chip('PDF', 'st') : ''} ${chip(r.status, 'st')}</span></div>
+      <div class="rtit">${esc(r.titulo)}</div><div class="mut small">${esc(r.solicitante || '')}${r.payload.situacao_origem ? ' · VExpenses: ' + esc(r.payload.situacao_origem) : ''}</div>
       <div class="lin"><span>Total</span><b>${brl(r.total)}</b></div>
       <div class="lin"><span>Retido até comprovar</span><b style="color:#fca5a5">${brl(r.retido)}</b></div>
-      <div class="lin"><span>${r.qtd_despesas} despesas</span><span>${chip(r.qtd_alto + ' risco alto', 'r-alto')}</span></div></div>`).join('');
+      <div class="lin"><span>${r.qtd_despesas} despesas · ${(r.payload.despesas || []).filter(temOS).length} com OS</span><span>${chip(r.qtd_alto + ' risco alto', 'r-alto')}</span></div></div>`).join('');
   const alvo = (ATUAL && ATUAL.relatorio) || (location.hash.match(/^#r(\d+)$/) || [])[1] || LISTA[0].relatorio;
   abrir(alvo, true);
 }
 
-async function abrir(rel, silencioso) {
-  const {data, error} = await sb.from('aud_despesas_relatorios').select('*').eq('relatorio', rel).maybeSingle();
-  if (error || !data) { if (!silencioso) toast('Relatório não encontrado.'); return; }
-  ATUAL = data; document.querySelectorAll('.rel').forEach(e => e.classList.toggle('on', e.getAttribute('onclick').includes(`'${rel}'`)));
-  try { history.replaceState(null, '', '#r' + rel); } catch (e) {}
+function abrir(rel, silencioso) {
+  const data = LISTA.find(r => r.relatorio === String(rel)) || LISTA[0];
+  if (!data) { if (!silencioso) toast('Relatório não encontrado.'); return; }
+  ATUAL = data; document.querySelectorAll('.rel').forEach(e => e.classList.toggle('on', e.dataset.rel === data.relatorio));
+  try { if (location.hash !== '#os') history.replaceState(null, '', '#r' + data.relatorio); } catch (e) {}
   render(data);
   if (!silencioso) $('det').scrollIntoView({behavior: 'smooth', block: 'start'});
 }
@@ -162,63 +177,156 @@ async function mudarStatus(v) {
   toast('Situação salva: ' + v); carregar();
 }
 
-async function importar(f) {
-  if (!f) return; $('fImp').value = '';
-  let p; try { p = JSON.parse(await f.text()); } catch (e) { return toast('Arquivo inválido: não é um JSON.'); }
-  if (p.tipo === 'carteira_os') return importarOS(p);
-  if (!p.relatorio || !p.kpis || !Array.isArray(p.despesas)) return toast('Este arquivo não é um relatório de auditoria de despesas nem uma carteira de OS.');
+// ---------- importação: vários arquivos de uma vez (PDF do VExpenses ou .json) ----------
+let PDFJS = null;
+async function leitorPdf() {
+  if (PDFJS) return PDFJS;
+  await new Promise((ok, er) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js'; s.onload = ok; s.onerror = () => er(new Error('não foi possível carregar o leitor de PDF (verifique a internet)')); document.head.appendChild(s); });
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+  return PDFJS = window.pdfjsLib;
+}
+async function salvarRel(p) {
   const linha = {relatorio: String(p.relatorio), titulo: p.titulo, solicitante: p.solicitante, periodo_ini: p.periodo_ini, periodo_fim: p.periodo_fim,
     total: p.kpis.total, retido: p.kpis.retido, qtd_despesas: p.despesas.length, qtd_alto: (p.achados || []).filter(a => a.risco === 'Alto').length,
     payload: p, atualizado_em: new Date().toISOString()};
   const {error} = await sb.from('aud_despesas_relatorios').upsert(linha, {onConflict: 'relatorio'});
-  if (error) return toast('Não foi possível importar: ' + error.message, 7000);
-  toast('Relatório #' + p.relatorio + ' importado.'); ATUAL = {relatorio: String(p.relatorio)}; carregar();
+  if (error) throw new Error(error.message);
+}
+async function importar(files) {
+  files = (files || []).filter(Boolean); $('fImp').value = ''; if (!files.length) return;
+  // carteira de OS primeiro: assim as despesas já entram ligadas às OS
+  files.sort((a, b) => (/\.json$/i.test(b.name) ? 1 : 0) - (/\.json$/i.test(a.name) ? 1 : 0));
+  $('impLog').innerHTML = files.map((f, i) => `<div id="imp${i}"><span>${esc(f.name)}</span><span class="ag">na fila</span></div>`).join('');
+  const st = (i, t, c) => { const e = $('imp' + i); if (e) { e.lastElementChild.className = c; e.lastElementChild.textContent = t; } };
+  const outros = Object.entries(PAY).map(([relatorio, p]) => ({relatorio, despesas: p.despesas || []}));
+  let ok = 0, ultimo = null, carteira = false;
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i]; st(i, 'lendo…', 'ag');
+    try {
+      if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
+        const p = await LeitorVExpenses.lerPdf(await leitorPdf(), new Uint8Array(await f.arrayBuffer()), f.name, outros);
+        const ex = PAY[p.relatorio];
+        if (ex && ex.origem !== 'pdf') { st(i, `#${p.relatorio} já tem auditoria detalhada (.json): mantida`, 'ag'); continue; }
+        if (ex) { const m = new Map((ex.despesas || []).map(d => [d.id, d.os_manual])); p.despesas.forEach(d => { const o = m.get(d.id); if (o && o.length) d.os_manual = o; }); }
+        await salvarRel(p);
+        const k = outros.findIndex(o => o.relatorio === p.relatorio); if (k >= 0) outros.splice(k, 1); outros.push({relatorio: p.relatorio, despesas: p.despesas});
+        st(i, `#${p.relatorio} · ${p.despesas.length} despesas · ${brl(p.kpis.total)} · reter ${brl(p.kpis.retido)}`, 'ok'); ok++; ultimo = p.relatorio;
+      } else {
+        let p; try { p = JSON.parse(await f.text()); } catch (e) { throw new Error('não é PDF nem JSON válido'); }
+        if (p.tipo === 'carteira_os') { await importarOS(p); st(i, 'carteira de OS de ' + dBR(p.snapshot), 'ok'); ok++; carteira = true; continue; }
+        if (!p.relatorio || !p.kpis || !Array.isArray(p.despesas)) throw new Error('não é relatório de despesas nem carteira de OS');
+        await salvarRel(p); outros.push({relatorio: String(p.relatorio), despesas: p.despesas});
+        st(i, `#${p.relatorio} · ${p.despesas.length} despesas (auditoria detalhada)`, 'ok'); ok++; ultimo = p.relatorio;
+      }
+    } catch (e) { st(i, 'erro: ' + (e.message || e), 'er'); }
+  }
+  toast(ok + ' de ' + files.length + ' arquivo(s) importado(s).', 6000);
+  if (ultimo) ATUAL = {relatorio: String(ultimo)};
+  await carregar(); if (carteira && !ultimo) aba('tOS');
+}
+(function arrastar() {
+  const z = $('drop');
+  ['dragenter', 'dragover'].forEach(e => document.addEventListener(e, ev => { ev.preventDefault(); z.classList.add('on'); }));
+  ['dragleave', 'drop'].forEach(e => document.addEventListener(e, ev => { ev.preventDefault(); if (e === 'drop' || !ev.relatedTarget) z.classList.remove('on'); }));
+  document.addEventListener('drop', ev => { if (!$('vApp').classList.contains('hidden')) importar([...(ev.dataTransfer.files || [])]); });
+})();
+
+// ---------- despesa × OS ----------
+const dNum = s => { let m = /(\d\d)\/(\d\d)\/(\d{4})/.exec(s || ''); if (m) return m[3] + m[2] + m[1]; m = /(\d{4})-(\d\d)-(\d\d)/.exec(s || ''); return m ? m[1] + m[2] + m[3] : ''; };
+function numLoja(d) {   // "loja 35" = código 935 na carteira de OS
+  if (d.loja_num != null) return d.loja_num || null;
+  const t = String(d.loja || '');
+  const m = /^\s*9(\d\d)\b/.exec(t) || /\bloja\s*(\d{1,3})\b/i.exec(t + ' ' + (d.obs || ''));
+  return m ? Number(m[1]) % 100 || null : null;
+}
+const lojaDaOS = x => { const c = String(x.loja_cod ?? x.cod ?? '').replace(/\D/g, ''); if (!c) return null; const n = Number(c); return n >= 900 ? n - 900 : n; };
+const osNums = d => [...new Set([...(d.os_manual || []), ...(Array.isArray(d.os) ? d.os : [])].map(String))];
+function osDaDespesa(d) {
+  const L = (OSD && OSD.payload.os) || [], nums = osNums(d), n = numLoja(d);
+  return {n, ligadas: nums.map(o => ({o, x: L.find(x => String(x.os) === o)})),
+    loja: n ? L.filter(x => lojaDaOS(x) === n && !nums.includes(String(x.os)) && (!x.aberta_em || !d.data_doc || dNum(x.aberta_em) <= dNum(d.data_doc))) : []};
+}
+const temOS = d => osNums(d).length > 0 || (OSD ? osDaDespesa(d).loja.length > 0 : false);
+function blocoOS(d) {
+  const r = osDaDespesa(d), id = esc(d.id);
+  const lig = r.ligadas.map(({o, x}) => `<div class="it">${chip('OS ' + o, 'r-baixo')}<span>${x ? esc(x.servico) + ' · ' + esc(x.loja) + ' · ' + esc((x.reclamacao || '').slice(0, 70)) : 'fora da carteira aberta (fechada ou de outra fotografia)'}</span>${(d.os_manual || []).map(String).includes(o) ? `<button class="btn" style="padding:2px 8px" title="Desfazer" onclick="desligarOS('${id}','${esc(o)}')">×</button>` : ''}</div>`).join('');
+  const cand = r.loja.slice(0, 4).map(x => `<div class="it"><button class="btn" style="padding:2px 8px" onclick="ligarOS('${id}','${esc(x.os)}')">é esta</button><span class="mut">OS ${esc(x.os)} · ${esc(x.servico)} · ${x.dias} dias · ${esc((x.reclamacao || '').slice(0, 60))}</span></div>`).join('');
+  return `<div class="osl"><div><b>OS</b> ${r.ligadas.length ? '' : r.n ? `<span class="mut">loja ${String(r.n).padStart(2, '0')}: ${r.loja.length ? r.loja.length + ' OS aberta(s) na carteira' : OSD ? 'nenhuma OS aberta na carteira' : 'carteira de OS não importada'}</span>` : '<span class="mut">sem loja informada</span>'}</div>${lig}${r.ligadas.length ? '' : cand}
+    <div class="it"><input id="os_${id}" inputmode="numeric" placeholder="nº da OS" onkeydown="if(event.key==='Enter')ligarOS('${id}')"><button class="btn" style="padding:4px 10px" onclick="ligarOS('${id}')">Vincular</button></div></div>`;
+}
+async function gravarPayload() {
+  const {error} = await sb.from('aud_despesas_relatorios').update({payload: ATUAL.payload, atualizado_em: new Date().toISOString()}).eq('relatorio', ATUAL.relatorio);
+  if (error) { toast('Não foi possível salvar: ' + error.message, 6000); return false; }
+  PAY[ATUAL.relatorio] = ATUAL.payload; const y = scrollY; render(ATUAL); scrollTo(0, y); if (OSD) renderOS(OSD.payload, OSD.snapshot); return true;
+}
+async function ligarOS(id, os) {
+  os = String(os || ($('os_' + id) || {}).value || '').replace(/\D/g, ''); if (!os) return toast('Digite o número da OS.');
+  const d = ATUAL.payload.despesas.find(x => String(x.id) === String(id)); if (!d) return;
+  d.os_manual = [...new Set([...(d.os_manual || []).map(String), os])];
+  if (await gravarPayload()) toast('Despesa #' + id + ' ligada à OS ' + os + '.');
+}
+async function desligarOS(id, os) {
+  const d = ATUAL.payload.despesas.find(x => String(x.id) === String(id)); if (!d) return;
+  d.os_manual = (d.os_manual || []).map(String).filter(x => x !== String(os));
+  if (await gravarPayload()) toast('Vínculo desfeito.');
 }
 
 function bars(itens, k, v) { const mx = Math.max(...itens.map(i => i[v])) || 1;
   return itens.map(i => `<div class="hbar"><span>${esc(i[k])}</span><span class="bt"><i style="width:${Math.max(i[v] / mx * 100, .6)}%"></i></span><span class="bv">${brl(i[v])}</span></div>`).join(''); }
 function kpi(l, v, n, c = '') { return `<div class="card kpi ${c}"><div class="l">${l}</div><div class="v">${v}</div><div class="n">${n}</div></div>`; }
+const ehComb = d => d.litros || /combust/i.test(d.conta || '');
 
 function render(r) {
-  const p = r.payload, k = p.kpis, co = p.combustivel.coerencia, pr = p.precos;
-  const secoes = [['resumo', 'Resumo'], ['achados', 'Achados'], ['contas', 'Contas e segmentos'], ['comb', 'Combustível'], ['frentes', 'Datas e lugares'],
-    ['lojas', 'CD × lojas'], ['rotas', 'Rotas'], ['medias', 'Médias'], ['plano', 'Plano'], ['despesas', 'Despesas']];
-  const dias = Object.keys(p.frentes.dias).sort((a, b) => a.split('/').reverse().join('').localeCompare(b.split('/').reverse().join('')));
-  const regs = [...new Set(p.lojas.map(l => l.regiao))].sort();
-  const contasD = [...new Set(p.despesas.map(d => d.conta))].sort();
+  const p = r.payload, k = p.kpis, D = p.despesas || [], pdf = p.origem === 'pdf';
+  const co = p.combustivel && p.combustivel.coerencia, pr = p.precos || {}, pm = p.premissas || {};
+  const achados = p.achados || [];
+  // datas e lugares: do .json (frentes) ou montado pelas despesas
+  const frentes = p.frentes || {texto: 'Despesas agrupadas pela data do documento. A loja vem da observação da despesa.', dias: D.reduce((o, d) => { (o[d.data_doc] ||= []).push({hora: d.hora_doc || '', local: d.loja && d.loja !== '—' ? d.loja : d.conta, fornecedor: d.fornecedor, valor: d.valor, placa: d.placa}); return o; }, {})};
+  const dias = Object.keys(frentes.dias).filter(Boolean).sort((a, b) => a.split('/').reverse().join('').localeCompare(b.split('/').reverse().join('')));
+  const contasD = [...new Set(D.map(d => d.conta))].sort();
+  const combD = D.filter(ehComb);
+  const comOS = D.filter(temOS).length;
+  const tem = {comb: combD.length > 0, lojas: (p.lojas || []).length > 0, rotas: (p.rotas || []).length > 0, medias: (p.medias || []).length > 0, plano: (p.plano || []).length > 0, tempo: (p.linha_tempo || []).length > 0};
+  const secoes = [['resumo', 'Resumo'], ['achados', 'Achados'], ['contas', 'Para onde foi'], tem.comb && ['comb', 'Combustível'], ['frentes', 'Datas e lugares'],
+    tem.lojas && ['lojas', 'CD × lojas'], tem.rotas && ['rotas', 'Rotas'], tem.medias && ['medias', 'Médias'], tem.plano && ['plano', 'Plano'], ['despesas', 'Despesas e OS']].filter(Boolean);
+  const porLoja = p.lojas_atendidas || Object.values(D.reduce((o, d) => { const n = numLoja(d); if (n) { const l = o[n] ||= {loja: 'Loja ' + String(n).padStart(2, '0'), valor: 0}; l.valor += d.valor; } return o; }, {}));
   $('det').innerHTML = `
   <h2 id="resumo">Relatório #${esc(r.relatorio)} · ${esc(p.titulo)}</h2>
   <div class="row" style="justify-content:space-between;margin-bottom:10px">
-    <div class="small mut">${esc(p.solicitante)} · ${esc(p.centro_custo || '')} · ${esc(p.aprovacao || '')}</div>
+    <div class="small mut">${esc(p.solicitante)} · ${esc(p.centro_custo || '')}${p.projeto ? ' · ' + esc(p.projeto) : ''}${pdf ? ' · VExpenses: ' + esc(p.situacao_origem || '—') : ''}</div>
     <div class="row stbox"><label for="sSt" class="small mut">Situação</label><select id="sSt" onchange="mudarStatus(this.value)" class="btn">${STATUS.map(s => `<option${s === r.status ? ' selected' : ''}>${s}</option>`).join('')}</select>
     <button class="btn" onclick="window.print()">Imprimir</button></div>
   </div>
   <nav class="nav">${secoes.map(([id, t]) => `<a href="#${id}" onclick="event.preventDefault();$('${id}').scrollIntoView({behavior:'smooth'})">${t}</a>`).join('')}</nav>
   <div class="grid">
-    ${kpi('Total do relatório', brl(k.total), p.despesas.length + ' despesas')}
-    ${kpi('Reter até comprovar', brl(k.retido), p.despesas.filter(d => d.reter).length + ' despesas', 'k-bad')}
-    ${kpi('Liberável após correções', brl(k.liberavel), k.correcao ? 'inclui correção de ' + brl(k.correcao) : '', 'k-ok')}
-    ${k.comb_sem_comprovacao > 0 ? kpi('Combustível sem deslocamento comprovado', brl(k.comb_sem_comprovacao), '≈ ' + nf(k.litros_sem_comprovacao, 0) + ' L acima do teto +20%', 'k-pagar')
-      : kpi('Combustível × agenda das OS', 'sem excesso', (k.comb_fora_relatorio ? brl(k.comb_fora_relatorio) + ' exigidos pela agenda foram pagos fora deste relatório' : 'pago dentro do necessário'), 'k-ok')}
-    ${kpi('Cupons duplicados', k.duplicados, 'mesma NFC-e lançada 2 vezes', 'k-bad')}
-    ${kpi('Sem loja informada', k.sem_loja + ' de ' + p.despesas.length, 'despesas sem loja/OS', 'k-pagar')}
-    ${kpi('Veículos no relatório', k.veiculos, 'placas diferentes')}
-    ${kpi('Abastecimentos com hodômetro', k.hodometro + ' de ' + k.abastecimentos, 'consumo não validável', 'k-bad')}
+    ${kpi('Total do relatório', brl(k.total), D.length + ' despesas')}
+    ${kpi('Reter até comprovar', brl(k.retido), D.filter(d => d.reter).length + ' despesas', 'k-bad')}
+    ${kpi('Liberável após correções', brl(k.liberavel), k.correcao ? 'inclui correção de ' + brl(k.correcao) : 'total menos o retido', 'k-ok')}
+    ${kpi('Ligadas a OS', comOS + ' de ' + D.length, OSD ? 'pelo nº da OS ou pela loja' : 'importe a carteira de OS', comOS < D.length / 2 ? 'k-pagar' : 'k-ok')}
+    ${co ? (k.comb_sem_comprovacao > 0 ? kpi('Combustível sem deslocamento comprovado', brl(k.comb_sem_comprovacao), '≈ ' + nf(k.litros_sem_comprovacao, 0) + ' L acima do teto +20%', 'k-pagar')
+      : kpi('Combustível × agenda das OS', 'sem excesso', (k.comb_fora_relatorio ? brl(k.comb_fora_relatorio) + ' exigidos pela agenda foram pagos fora deste relatório' : 'pago dentro do necessário'), 'k-ok'))
+      : kpi('Combustível', brl(k.combustivel != null ? k.combustivel : combD.reduce((s, d) => s + d.valor, 0)), combD.length + ' abastecimentos · ' + (k.veiculos || 0) + ' placa(s) informada(s)', 'k-pagar')}
+    ${kpi('Duplicadas', k.duplicados || 0, pdf ? 'no relatório ou com outro relatório' : 'mesma NFC-e lançada 2 vezes', 'k-bad')}
+    ${kpi('Sem loja informada', (k.sem_loja || 0) + ' de ' + D.length, 'despesas sem loja/OS', 'k-pagar')}
+    ${pdf ? kpi('Sem comprovante', k.sem_comprovante || 0, 'nem foto nem recibo em PDF', k.sem_comprovante ? 'k-bad' : 'k-ok') : kpi('Abastecimentos com hodômetro', k.hodometro + ' de ' + k.abastecimentos, 'consumo não validável', 'k-bad')}
   </div>
-  <div class="card parecer" style="margin-top:14px"><h3>Parecer</h3>${p.parecer.map(t => `<p>${esc(t)}</p>`).join('')}</div>
+  <div class="card parecer" style="margin-top:14px"><h3>Parecer</h3>${(p.parecer || []).map(t => `<p>${esc(t)}</p>`).join('')}</div>
+  ${tem.tempo ? `<div class="card" style="margin-top:14px"><h3>Aprovação no VExpenses</h3><ul class="tl">${p.linha_tempo.map(x => `<li><time>${esc(x.data.slice(0, 5))}</time><span class="mut">${esc(x.acao)} · ${esc(x.data.slice(11, 16))}</span><span>${esc(x.usuario)}${x.comentario ? ' — “' + esc(x.comentario) + '”' : ''}</span></li>`).join('')}</ul>
+    ${p.pagamento && p.pagamento.banco ? `<div class="small mut" style="margin-top:8px">Reembolso para: ${esc(p.pagamento.banco)} · ag. ${esc(p.pagamento.agencia || '')} · cc ${esc(p.pagamento.conta || '')} · Pix ${esc(p.pagamento.pix || '')}</div>` : ''}</div>` : ''}
 
-  <h2 id="achados">Achados · ${p.achados.length}</h2>
+  <h2 id="achados">Achados · ${achados.length}</h2>
   <div class="filtros"><div><label for="fAch">Risco</label><select id="fAch" onchange="filtraAch()"><option value="">Todos</option><option>Alto</option><option>Médio</option><option>Baixo</option></select></div></div>
-  <div class="pgrid" id="gAch">${p.achados.map(a => `<div class="card ach ${RC[a.risco]}" data-r="${a.risco}">
+  <div class="pgrid" id="gAch">${achados.map(a => `<div class="card ach ${RC[a.risco]}" data-r="${a.risco}">
      <div class="row">${chip(a.risco, RK[a.risco])}${a.valor ? `<span class="small mut">${brl(a.valor)}</span>` : ''}</div>
-     <h3>${esc(a.titulo)}</h3><div class="ref">${esc(a.ref)}</div><p>${esc(a.evidencia)}</p><p class="ac"><b>Ação:</b> ${esc(a.acao)}</p></div>`).join('')}</div>
+     <h3>${esc(a.titulo)}</h3><div class="ref">${esc(a.ref)}</div><p>${esc(a.evidencia)}</p><p class="ac"><b>Ação:</b> ${esc(a.acao)}</p></div>`).join('') || '<div class="card vazio">Sem achados.</div>'}</div>
 
   <h2 id="contas">Para onde foi o dinheiro</h2>
-  <div class="g2"><div class="card"><h3>Por conta (como lançado)</h3>${bars(p.contas, 'conta', 'valor')}</div>
-  <div class="card"><h3>Por segmento (pelo conteúdo do cupom)</h3>${bars(p.segmentos, 'segmento', 'valor')}</div></div>
+  <div class="g2"><div class="card"><h3>Por tipo de despesa (como lançado)</h3>${bars(p.contas || [], 'conta', 'valor')}</div>
+  ${(p.segmentos || []).length ? `<div class="card"><h3>Por segmento (pelo conteúdo do cupom)</h3>${bars(p.segmentos, 'segmento', 'valor')}</div>`
+    : `<div class="card"><h3>Por loja (pela observação)</h3>${porLoja.length ? bars(porLoja, 'loja', 'valor') : '<div class="small mut">Nenhuma despesa diz a loja.</div>'}</div>`}</div>
 
-  <h2 id="comb">Combustível · ${p.premissas.km_l} km/L, margem de ${nf(p.premissas.margem * 100, 0)}%</h2>
-  <div class="grid">
+  ${tem.comb ? `<h2 id="comb">Combustível${pm.km_l ? ` · ${pm.km_l} km/L, margem de ${nf(pm.margem * 100, 0)}%` : ''}</h2>
+  ${co ? `<div class="grid">
     ${kpi('Gasolina (média)', 'R$ ' + nf(pr.Gasolina, 2), 'por litro')}${kpi('Diesel (média)', 'R$ ' + nf(pr.Diesel, 2), 'por litro')}
     ${kpi('Etanol', 'R$ ' + nf(pr.Etanol, 2), 'por litro')}${kpi('Km comprovados', nf(co.km_doc, 0), 'os litros pagos rodariam ' + nf(co.km_cap, 0) + ' km')}
   </div>
@@ -228,59 +336,63 @@ function render(r) {
       <div class="hbar gt"><span>Teto +20% (${nf(co.L_teto, 1)} L)</span><span class="bt"><i style="width:${Math.min(100, co.R_teto / Math.max(co.v_pago, co.R_teto) * 100)}%"></i></span><span class="bv">${brl(co.R_teto)}</span></div>
       <div class="hbar gn"><span>Necessário sem margem</span><span class="bt"><i style="width:${Math.min(100, co.R_teto / 1.2 / Math.max(co.v_pago, co.R_teto) * 100)}%"></i></span><span class="bv">${brl(co.R_teto / 1.2)}</span></div>
       <div class="small mut">${co.dif_R > 0 ? 'Sem hodômetro não dá para afirmar desvio; dá para afirmar que ' + brl(co.dif_R) + ' não têm deslocamento comprovado.' : 'Os deslocamentos comprovados (agenda das OS e horários dos cupons) pedem mais combustível do que este relatório pagou: não há excesso aqui, e parte do abastecimento da frota está em outro relatório ou cartão.'}</div></div>
-    <div class="card"><h3>Por veículo</h3>${p.combustivel.veiculos.map(v => `<div class="lin small" style="display:grid;grid-template-columns:90px 1fr;gap:8px;margin:6px 0"><b>${esc(v.placa)}</b><span class="mut">${esc(v.texto)}</span></div>`).join('')}</div>
-  </div>
-  <div class="card tw" style="margin-top:14px"><h3>Abastecimentos</h3><table><thead><tr><th>Data</th><th>Hora</th><th>Posto</th><th>Local</th><th>Tipo</th><th>Placa</th><th class="n">Litros</th><th class="n">R$/L</th><th class="n">Valor</th><th class="n">Km a ${p.premissas.km_l} km/L</th></tr></thead><tbody>
-    ${p.despesas.filter(d => d.litros).map(d => `<tr><td>${esc(d.data_doc.substring(0, 5))}</td><td>${esc(d.hora)}</td><td>${esc(d.fornecedor.split('(')[0])}</td><td>${esc(d.cidade.split('–')[0])}</td><td>${esc(d.combustivel)}</td><td>${esc(d.placa)}</td><td class="n">${nf(d.litros, 3)}</td><td class="n">${nf(d.preco_l, 2)}</td><td class="n">${brl(d.valor)}</td><td class="n">${nf(d.litros * p.premissas.km_l, 0)}</td></tr>`).join('')}</tbody></table></div>
-  <div class="card tw" style="margin-top:14px"><h3>Deslocamentos reconstruídos pelos cupons</h3><table><thead><tr><th>Data</th><th>Veículo</th><th>Trajeto</th><th>Evidência</th><th class="n">Km</th></tr></thead><tbody>
-    ${p.combustivel.deslocamentos.map(x => `<tr><td>${esc(x.data)}</td><td>${esc(x.veiculo)}</td><td>${esc(x.trajeto)}</td><td>${esc(x.evidencia)}</td><td class="n">${nf(x.km, 0)}</td></tr>`).join('')}</tbody></table></div>
+    <div class="card"><h3>Por veículo</h3>${(p.combustivel.veiculos || []).map(v => `<div class="lin small" style="display:grid;grid-template-columns:90px 1fr;gap:8px;margin:6px 0"><b>${esc(v.placa)}</b><span class="mut">${esc(v.texto)}</span></div>`).join('')}</div>
+  </div>` : ''}
+  <div class="card tw" style="margin-top:14px"><h3>Abastecimentos</h3><table><thead><tr><th>Data</th>${co ? '<th>Hora</th>' : ''}<th>Posto</th>${co ? '<th>Local</th><th>Tipo</th>' : ''}<th>Placa</th>${co ? `<th class="n">Litros</th><th class="n">R$/L</th>` : '<th>Comprovante</th>'}<th class="n">Valor</th>${co ? `<th class="n">Km a ${pm.km_l} km/L</th>` : ''}</tr></thead><tbody>
+    ${combD.map(d => co && d.litros ? `<tr><td>${esc(d.data_doc.substring(0, 5))}</td><td>${esc(d.hora)}</td><td>${esc(d.fornecedor.split('(')[0])}</td><td>${esc((d.cidade || '').split('–')[0])}</td><td>${esc(d.combustivel)}</td><td>${esc(d.placa)}</td><td class="n">${nf(d.litros, 3)}</td><td class="n">${nf(d.preco_l, 2)}</td><td class="n">${brl(d.valor)}</td><td class="n">${nf(d.litros * pm.km_l, 0)}</td></tr>`
+      : `<tr><td>${esc(d.data_doc)}</td><td>${esc(d.fornecedor)}</td><td>${esc(d.placa || '—')}</td><td>${esc(d.comprovante || d.documento || '')}</td><td class="n">${brl(d.valor)}</td></tr>`).join('')}</tbody></table></div>
+  ${co && (p.combustivel.deslocamentos || []).length ? `<div class="card tw" style="margin-top:14px"><h3>Deslocamentos reconstruídos pelos cupons</h3><table><thead><tr><th>Data</th><th>Veículo</th><th>Trajeto</th><th>Evidência</th><th class="n">Km</th></tr></thead><tbody>
+    ${p.combustivel.deslocamentos.map(x => `<tr><td>${esc(x.data)}</td><td>${esc(x.veiculo)}</td><td>${esc(x.trajeto)}</td><td>${esc(x.evidencia)}</td><td class="n">${nf(x.km, 0)}</td></tr>`).join('')}</tbody></table></div>` : ''}` : ''}
 
   <h2 id="frentes">Datas e lugares</h2>
-  <div class="card small mut" style="margin-bottom:14px">${esc(p.frentes.texto)}</div>
-  <div class="pgrid">${dias.map(d => `<div class="card"><h3>${esc(d)}</h3><ul class="tl">${p.frentes.dias[d].map(i => `<li><time>${esc(i.hora || '—')}</time><span class="mut">${esc(i.local)}</span><span>${esc(i.fornecedor)} · ${brl(i.valor)}${i.placa && !/^(—|não)/.test(i.placa) ? ' · ' + esc(i.placa) : ''}</span></li>`).join('')}</ul></div>`).join('')}</div>
+  <div class="card small mut" style="margin-bottom:14px">${esc(frentes.texto)}</div>
+  <div class="pgrid">${dias.map(d => `<div class="card"><h3>${esc(d)} · ${brl(frentes.dias[d].reduce((s, i) => s + Number(i.valor || 0), 0))}</h3><ul class="tl">${frentes.dias[d].map(i => `<li><time>${esc(i.hora || '—')}</time><span class="mut">${esc(i.local)}</span><span>${esc(i.fornecedor)} · ${brl(i.valor)}${i.placa && !/^(—|não)/.test(i.placa) ? ' · ' + esc(i.placa) : ''}</span></li>`).join('')}</ul></div>`).join('')}</div>
 
-  <h2 id="lojas">Quanto custa ir do CD a cada loja</h2>
-  <div class="small mut" style="margin-bottom:10px">Ida e volta a partir do CD (${esc(p.premissas.cd)}), ${p.premissas.km_l} km/L, preços médios dos cupons. “Teto” já inclui ${nf(p.premissas.margem * 100, 0)}% de margem e serve como limite de aprovação por viagem. Distâncias: ${esc(p.premissas.fonte_rotas)}.</div>
-  <div class="grid">${p.regioes.map(g => kpi(esc(g.regiao), brl(g.teto_medio), g.lojas + ' lojas · ' + nf(g.km_medio, 0) + ' km ida+volta · máx. ' + brl(g.teto_max))).join('')}</div>
-  <div class="filtros" style="margin-top:14px"><div><label for="fReg">Região</label><select id="fReg" onchange="filtraLojas()"><option value="">Todas</option>${regs.map(x => `<option>${esc(x)}</option>`).join('')}</select></div>
+  ${tem.lojas ? `<h2 id="lojas">Quanto custa ir do CD a cada loja</h2>
+  <div class="small mut" style="margin-bottom:10px">Ida e volta a partir do CD (${esc(pm.cd)}), ${pm.km_l} km/L, preços médios dos cupons. “Teto” já inclui ${nf(pm.margem * 100, 0)}% de margem e serve como limite de aprovação por viagem. Distâncias: ${esc(pm.fonte_rotas)}.</div>
+  <div class="grid">${(p.regioes || []).map(g => kpi(esc(g.regiao), brl(g.teto_medio), g.lojas + ' lojas · ' + nf(g.km_medio, 0) + ' km ida+volta · máx. ' + brl(g.teto_max))).join('')}</div>
+  <div class="filtros" style="margin-top:14px"><div><label for="fReg">Região</label><select id="fReg" onchange="filtraLojas()"><option value="">Todas</option>${[...new Set(p.lojas.map(l => l.regiao))].sort().map(x => `<option>${esc(x)}</option>`).join('')}</select></div>
     <div><label for="fLoja">Buscar</label><input id="fLoja" placeholder="loja ou cidade" oninput="filtraLojas()"></div><span class="small mut" id="nLojas"></span></div>
   <div class="card tw"><table><thead><tr><th>Loja</th><th>Cidade</th><th>Região</th><th class="n">Km ida</th><th class="n">Ida+volta</th><th class="n">Tempo ida</th><th class="n">Litros</th><th class="n">Gasolina</th><th class="n">Teto gasolina</th><th class="n">Teto diesel</th></tr></thead><tbody id="tLojas">
-    ${p.lojas.map(l => `<tr data-r="${esc(l.regiao)}"><td>${esc(l.loja)}</td><td>${esc(l.cidade)}</td><td>${esc(l.regiao)}</td><td class="n">${nf(l.km_ida)}</td><td class="n">${nf(l.km_rt)}</td><td class="n">${nf(l.h_ida * 60, 0)} min</td><td class="n">${nf(l.litros)}</td><td class="n">${brl(l.custo_g)}</td><td class="n"><b>${brl(l.teto_g)}</b></td><td class="n">${brl(l.teto_d)}</td></tr>`).join('')}</tbody></table></div>
+    ${p.lojas.map(l => `<tr data-r="${esc(l.regiao)}"><td>${esc(l.loja)}</td><td>${esc(l.cidade)}</td><td>${esc(l.regiao)}</td><td class="n">${nf(l.km_ida)}</td><td class="n">${nf(l.km_rt)}</td><td class="n">${nf(l.h_ida * 60, 0)} min</td><td class="n">${nf(l.litros)}</td><td class="n">${brl(l.custo_g)}</td><td class="n"><b>${brl(l.teto_g)}</b></td><td class="n">${brl(l.teto_d)}</td></tr>`).join('')}</tbody></table></div>` : ''}
 
-  <h2 id="rotas">Várias lojas na mesma viagem</h2>
+  ${tem.rotas ? `<h2 id="rotas">Várias lojas na mesma viagem</h2>
   <div class="pgrid">${p.rotas.map(t => `<div class="card"><h3>${esc(t.nome)}</h3><div class="small mut" style="margin:6px 0 10px">${esc(t.seq)}</div>
     <div class="lin small" style="display:flex;justify-content:space-between"><span>Circuito</span><b>${nf(t.km, 0)} km · ${nf(t.horas, 1)} h de direção</b></div>
     <div class="lin small" style="display:flex;justify-content:space-between"><span>Gasolina / teto +20%</span><b>${brl(t.custo)} / ${brl(t.teto)}</b></div>
     <div class="lin small" style="display:flex;justify-content:space-between"><span>Uma viagem por loja</span><b>${brl(t.custo_ind)}</b></div>
-    <div class="lin small" style="display:flex;justify-content:space-between"><span>Economia agrupando</span><b style="color:#86efac">${brl(t.custo_ind - t.custo)}</b></div></div>`).join('')}</div>
+    <div class="lin small" style="display:flex;justify-content:space-between"><span>Economia agrupando</span><b style="color:#86efac">${brl(t.custo_ind - t.custo)}</b></div></div>`).join('')}</div>` : ''}
 
-  <h2 id="medias">Médias apuradas</h2>
+  ${tem.medias ? `<h2 id="medias">Médias apuradas</h2>
   <div class="grid">${p.medias.map(m => `<div class="card med"><div class="small mut">${esc(m.grupo)}</div><div><b>${esc(m.indicador)}</b></div>
-    <div class="v">${m.valor == null ? 'sem dados' : (m.unidade.startsWith('R$') ? brl(m.valor) + (m.unidade.length > 2 ? m.unidade.slice(2) : '') : nf(m.valor, m.unidade === 'L' ? 1 : 2) + ' ' + esc(m.unidade))}</div><div class="small mut">${esc(m.base)}</div></div>`).join('')}</div>
+    <div class="v">${m.valor == null ? 'sem dados' : (m.unidade.startsWith('R$') ? brl(m.valor) + (m.unidade.length > 2 ? m.unidade.slice(2) : '') : nf(m.valor, m.unidade === 'L' ? 1 : 2) + ' ' + esc(m.unidade))}</div><div class="small mut">${esc(m.base)}</div></div>`).join('')}</div>` : ''}
 
-  <h2 id="plano">O que fazer para reduzir</h2>
-  <div class="card" style="display:grid;gap:10px">${p.plano.map(x => `<div class="plan"><span class="q">${esc(x.prazo)}</span><span>${esc(x.acao)}</span></div>`).join('')}</div>
+  ${tem.plano ? `<h2 id="plano">O que fazer para reduzir</h2>
+  <div class="card" style="display:grid;gap:10px">${p.plano.map(x => `<div class="plan"><span class="q">${esc(x.prazo)}</span><span>${esc(x.acao)}</span></div>`).join('')}</div>` : ''}
 
-  <h2 id="despesas">As ${p.despesas.length} despesas, uma a uma</h2>
+  <h2 id="despesas">As ${D.length} despesas, uma a uma, com a OS de cada uma</h2>
   <div class="filtros">
     <div><label for="fRk">Risco</label><select id="fRk" onchange="filtraDesp()"><option value="">Todos</option><option>Alto</option><option>Médio</option><option>Baixo</option></select></div>
-    <div><label for="fCt">Conta</label><select id="fCt" onchange="filtraDesp()"><option value="">Todas</option>${contasD.map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
+    <div><label for="fCt">Tipo</label><select id="fCt" onchange="filtraDesp()"><option value="">Todos</option>${contasD.map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
     <div><label for="fRt">Retenção</label><select id="fRt" onchange="filtraDesp()"><option value="">Todas</option><option value="s">Só retidas</option></select></div>
-    <div><label for="fBq">Buscar</label><input id="fBq" placeholder="fornecedor, placa, item…" oninput="filtraDesp()"></div><span class="small mut" id="nDesp"></span></div>
-  <div class="pgrid" id="gDesp">${p.despesas.map(d => `<div class="card dsp ach ${RC[d.risco]}" data-r="${d.risco}" data-c="${esc(d.conta)}" data-t="${d.reter ? 's' : ''}">
+    <div><label for="fOs">OS</label><select id="fOs" onchange="filtraDesp()"><option value="">Todas</option><option value="s">Com OS</option><option value="n">Sem OS</option></select></div>
+    <div><label for="fBq">Buscar</label><input id="fBq" placeholder="fornecedor, placa, loja, OS…" oninput="filtraDesp()"></div><span class="small mut" id="nDesp"></span></div>
+  <div class="pgrid" id="gDesp">${D.map(d => `<div class="card dsp ach ${RC[d.risco]}" data-r="${d.risco}" data-c="${esc(d.conta)}" data-t="${d.reter ? 's' : ''}" data-o="${temOS(d) ? 's' : 'n'}" data-v="${Number(d.valor) || 0}">
     <div class="hd"><div><div class="small mut">#${d.id} · ${esc(d.conta)}</div><b>${esc(d.fornecedor)}</b></div><div style="text-align:right"><div class="val">${brl(d.valor)}</div>${d.valor_cupom != null && d.valor_cupom !== d.valor ? `<div class="small" style="color:#fca5a5">cupom ${brl(d.valor_cupom)}</div>` : ''}</div></div>
     <div class="row">${chip(d.risco, RK[d.risco])}${d.reter ? chip('Reter', 'r-alto') : ''}</div>
-    <dl><dt>Documento</dt><dd>${esc(d.data_doc)} ${esc(d.hora_doc)} · ${esc(d.documento)}</dd><dt>Lançada em</dt><dd>${esc(d.data_lanc)}</dd><dt>Local</dt><dd>${esc(d.cidade)}</dd>
-    <dt>Itens</dt><dd>${esc(d.itens)}</dd><dt>Pagamento</dt><dd>${esc(d.pagamento)}</dd>${d.placa && d.placa !== '—' ? `<dt>Placa</dt><dd>${esc(d.placa)}</dd>` : ''}<dt>Loja</dt><dd>${esc(d.loja)}</dd>${d.obs ? `<dt>Observação</dt><dd>${esc(d.obs)}</dd>` : ''}</dl>
-    <div class="achd">${esc(d.achado)}${d.reter ? `<br><b style="color:#fca5a5">Retido:</b> ${esc(d.reter)}` : ''}<br><b>Ação:</b> ${esc(d.acao)}</div></div>`).join('')}</div>`;
-  filtraLojas(); filtraDesp();
+    <dl><dt>Documento</dt><dd>${esc(d.data_doc)} ${esc(d.hora_doc || '')} · ${d.recibo_url ? `<a href="${esc(d.recibo_url)}" target="_blank" rel="noopener">recibo em PDF</a>` : esc(d.documento || '')}</dd>
+    ${d.data_lanc && d.data_lanc !== d.data_doc ? `<dt>Lançada em</dt><dd>${esc(d.data_lanc)}</dd>` : ''}${d.cidade ? `<dt>Local</dt><dd>${esc(d.cidade)}</dd>` : ''}
+    ${d.itens && d.itens !== d.obs ? `<dt>Itens</dt><dd>${esc(d.itens)}</dd>` : ''}${d.pagamento ? `<dt>Pagamento</dt><dd>${esc(d.pagamento)}</dd>` : ''}${d.placa && d.placa !== '—' ? `<dt>Placa</dt><dd>${esc(d.placa)}</dd>` : ''}<dt>Loja</dt><dd>${esc(d.loja || '—')}</dd>${d.obs ? `<dt>Observação</dt><dd>${esc(d.obs)}</dd>` : ''}</dl>
+    <div class="achd">${esc(d.achado)}${d.reter ? `<br><b style="color:#fca5a5">Retido:</b> ${esc(d.reter)}` : ''}<br><b>Ação:</b> ${esc(d.acao)}</div>
+    ${blocoOS(d)}</div>`).join('')}</div>`;
+  if (tem.lojas) filtraLojas(); filtraDesp();
 }
 function filtraAch() { const v = $('fAch').value; document.querySelectorAll('#gAch > div').forEach(e => e.hidden = !!v && e.dataset.r !== v); }
 function filtraLojas() { const r = $('fReg').value, q = $('fLoja').value.trim().toLowerCase(); let n = 0;
   document.querySelectorAll('#tLojas tr').forEach(t => { const ok = (!r || t.dataset.r === r) && (!q || t.textContent.toLowerCase().includes(q)); t.hidden = !ok; if (ok) n++; }); $('nLojas').textContent = n + ' lojas'; }
-function filtraDesp() { const r = $('fRk').value, c = $('fCt').value, t = $('fRt').value, q = $('fBq').value.trim().toLowerCase(); let n = 0, s = 0;
-  document.querySelectorAll('#gDesp > div').forEach(e => { const ok = (!r || e.dataset.r === r) && (!c || e.dataset.c === c) && (!t || e.dataset.t === t) && (!q || e.textContent.toLowerCase().includes(q));
-    e.hidden = !ok; if (ok) { n++; s += Number((e.querySelector('.val').textContent.replace(/[^\d,]/g, '').replace(',', '.')) || 0); } });
+function filtraDesp() { const r = $('fRk').value, c = $('fCt').value, t = $('fRt').value, o = $('fOs').value, q = $('fBq').value.trim().toLowerCase(); let n = 0, s = 0;
+  document.querySelectorAll('#gDesp > div').forEach(e => { const ok = (!r || e.dataset.r === r) && (!c || e.dataset.c === c) && (!t || e.dataset.t === t) && (!o || e.dataset.o === o) && (!q || e.textContent.toLowerCase().includes(q));
+    e.hidden = !ok; if (ok) { n++; s += Number(e.dataset.v) || 0; } });
   $('nDesp').textContent = n + ' despesas · ' + brl(s); }
 // ===================== ORDENS DE SERVIÇO =====================
 let OSD = null;
@@ -288,17 +400,27 @@ function aba(t) { ['tDesp', 'tOS'].forEach(x => $(x).classList.toggle('hidden', 
   try { history.replaceState(null, '', t === 'tOS' ? '#os' : (ATUAL ? '#r' + ATUAL.relatorio : '#')); } catch (e) {} }
 async function carregarOS() {
   const {data, error} = await sb.from('aud_os_carteira').select('snapshot,fonte,abertas,fechadas_base,custo_previsto,payload,importado_em').order('snapshot', {ascending: false}).limit(1);
-  if (error) { $('tOS').innerHTML = `<div class="card vazio" style="margin-top:16px">Não foi possível carregar as OS: ${esc(error.message)}</div>`; return; }
-  if (!data || !data.length) { $('tOS').innerHTML = `<div class="card vazio" style="margin-top:16px">Nenhuma carteira de OS importada. Use <b>Importar arquivo</b> e escolha o .json da carteira de OS.</div>`; return; }
-  OSD = data[0]; renderOS(OSD.payload, OSD.snapshot);
-  if (location.hash === '#os') aba('tOS');
+  if (error) { OSD = null; $('tOS').innerHTML = `<div class="card vazio" style="margin-top:16px">Não foi possível carregar as OS: ${esc(error.message)}</div>`; return; }
+  if (!data || !data.length) { OSD = null; $('tOS').innerHTML = `<div class="card vazio" style="margin-top:16px">Nenhuma carteira de OS importada. Use <b>Importar arquivos</b> e escolha o .json da carteira de OS.</div>`; return; }
+  OSD = data[0];
 }
 async function importarOS(p) {
   const r = p.resumo;
+  if (!r || !Array.isArray(p.os)) throw new Error('carteira de OS incompleta');
   const linha = {snapshot: p.snapshot, fonte: r.fonte, abertas: r.total, fechadas_base: (r.fechadas || {}).total || 0, custo_previsto: r.custo.total, payload: p};
   const {error} = await sb.from('aud_os_carteira').upsert(linha, {onConflict: 'snapshot'});
-  if (error) return toast('Não foi possível importar a carteira de OS: ' + error.message, 7000);
-  toast('Carteira de OS de ' + dBR(p.snapshot) + ' importada.'); await carregarOS(); aba('tOS');
+  if (error) throw new Error(error.message);
+  await carregarOS();
+}
+// requisições (despesas de todos os relatórios) por OS: pelo nº vinculado e pela loja
+function requisicoesDaOS() {
+  const porOS = {}, porLoja = {};
+  for (const [rel, p] of Object.entries(PAY)) for (const d of (p.despesas || [])) {
+    const it = {rel, id: d.id, valor: Number(d.valor) || 0, data: d.data_doc, forn: d.fornecedor, conta: d.conta};
+    osNums(d).forEach(o => (porOS[o] ||= []).push(it));
+    if (!osNums(d).length) { const n = numLoja(d); if (n) (porLoja[n] ||= []).push(it); }
+  }
+  return {porOS, porLoja};
 }
 const SIT = {bate: 'r-baixo', 'bate em parte': 'r-medio', confirmar: 'r-medio', 'atenção': 'r-medio', divergente: 'r-alto', 'sem OS': 'r-alto'};
 const PRI = {ALTA: 'r-alto', 'MÉDIA': 'r-medio', BAIXA: 'r-baixo'};
@@ -312,8 +434,11 @@ function renderOS(p, snap) {
   const mais60 = L.filter(x => x.dias > 60).length;
   const ordemFaixa = ['0–15 dias', '16–30 dias', '31–60 dias', '61–90 dias', 'mais de 90 dias'];
   const faixa = Object.fromEntries(ordemFaixa.filter(k => r.faixa[k]).map(k => [k, r.faixa[k]]));
+  const RQ = requisicoesDaOS(), soma = a => a.reduce((t, i) => t + i.valor, 0);
+  const osLig = L.filter(x => RQ.porOS[String(x.os)]), lojasReq = Object.entries(RQ.porLoja).sort((a, b) => soma(b[1]) - soma(a[1]));
+  const foraCart = Object.keys(RQ.porOS).filter(o => !L.some(x => String(x.os) === o));
   const servs = [...new Set(L.map(x => x.servico))].sort(), ofs = [...new Set(L.map(x => x.oficina))].sort(), als = Object.keys(al).sort();
-  const secoes = [['osResumo', 'Resumo'], ['osCusto', 'Custo previsto'], ['osCruz', 'Despesas × OS'], ['osPrest', 'Prestadores'], ['osExec', 'Equipe'], ['osBase', 'Base das fechadas'],
+  const secoes = [['osResumo', 'Resumo'], ['osCusto', 'Custo previsto'], ['osReq', 'Requisições × OS'], ['osCruz', 'Despesas × OS'], ['osPrest', 'Prestadores'], ['osExec', 'Equipe'], ['osBase', 'Base das fechadas'],
     ['osPreco', 'Preços'], ['osRuim', 'Fechadas sem resolver'], ['osAgenda', 'Agenda'], ['osRetr', 'Retrabalho'], ['osLojas', 'Lojas'], ['osLista', 'OS abertas']];
   $('tOS').innerHTML = `
   <h2 id="osResumo">Carteira de OS · fotografia de ${dBR(snap)}</h2>
@@ -345,8 +470,20 @@ function renderOS(p, snap) {
   <div class="card small mut" style="margin-top:14px">Como foi calculado: cada visita à loja sai do CD (ou de Natal, para o RN), a 7 km/L e com o teto de +20% da tabela de rotas, e é dividida entre as OS internas daquela loja. Material usa o preço mediano das OS fechadas (lâmpadas, plafons, spots, tinta, cadeira) e o preço pago nos cupons do relatório de despesas (assento, fechadura, porcelanato, kit de pintura, fluido de limpeza do ar, BRT). OS externas usam a mediana dos orçamentos aprovados do mesmo tipo de serviço. A mão de obra está em horas porque não há custo por hora cadastrado. <b>${c.sem_preco} OS não têm preço na base</b> e precisam de orçamento. Viagens com pernoite: ${c.pernoite.map(esc).join(', ') || '—'} (sem valor de hotel e refeição: não há lançamento desses custos nas OS).</div>
   <div class="tw card" style="margin-top:14px"><h3>Preços usados</h3><table><thead><tr><th>Item</th><th class="n">Preço</th><th>Fonte</th></tr></thead><tbody>${r.precos_base.map(x => `<tr><td>${esc(x.chave)}</td><td class="n">${brl(x.preco)}</td><td>${esc(x.fonte)}</td></tr>`).join('')}</tbody></table></div>
 
+  <h2 id="osReq">Requisições de reembolso × OS</h2>
+  <div class="grid">
+    ${kpi('OS com requisição vinculada', osLig.length, brl(osLig.reduce((t, x) => t + soma(RQ.porOS[String(x.os)]), 0)) + ' em despesas', osLig.length ? 'k-ok' : '')}
+    ${kpi('Despesas sem nº de OS, com loja', lojasReq.reduce((t, x) => t + x[1].length, 0), brl(lojasReq.reduce((t, x) => t + soma(x[1]), 0)) + ' em ' + lojasReq.length + ' lojas', 'k-pagar')}
+    ${kpi('OS vinculadas fora da carteira', foraCart.length, 'fechadas ou de outra fotografia')}
+  </div>
+  <div class="small mut" style="margin:8px 0 12px">Vincule cada despesa à OS no card da despesa (aba Relatórios › Despesas e OS): digite o nº ou clique em “é esta” numa das OS abertas da loja. Aqui aparece, por OS, quanto já saiu em reembolso.</div>
+  ${osLig.length ? tabela(['OS', 'Loja', 'Serviço', 'Dias aberta', 'Requisições', 'Gasto em reembolso', 'Custo previsto'], osLig.map(x => { const q = RQ.porOS[String(x.os)]; return [esc(x.os), esc(x.loja), esc(x.servico), x.dias,
+    q.map(i => `<a href="#r${esc(i.rel)}" onclick="event.preventDefault();aba('tDesp');abrir('${esc(i.rel)}')">#${esc(i.rel)}</a> ${esc(i.forn)} ${brl(i.valor)}`).join('<br>'), brl(soma(q)), brl(x.custo_previsto)]; }), [3, 5, 6]) : ''}
+  ${lojasReq.length ? `<h3 style="margin-top:14px">Despesas com loja e sem nº de OS</h3>` + tabela(['Loja', 'Despesas', 'Valor', 'OS abertas na carteira'], lojasReq.map(([n, q]) => { const ab = L.filter(x => lojaDaOS(x) === Number(n));
+    return [`<a href="#" onclick="event.preventDefault();$('fOLoja').value='${9 * 100 + Number(n)}';filtraOS();$('osLista').scrollIntoView({behavior:'smooth'})">Loja ${String(n).padStart(2, '0')}</a>`, q.length, brl(soma(q)), ab.length ? ab.slice(0, 6).map(x => 'OS ' + esc(x.os)).join(', ') + (ab.length > 6 ? '…' : '') : '—']; }), [1, 2]) : ''}
+
   <h2 id="osCruz">Relatório de despesas × OS (as datas batem?)</h2>
-  <div class="pgrid">${r.cruzamento.map(x => `<div class="card ach ${SIT[x.situacao] === 'r-alto' ? 'alto' : SIT[x.situacao] === 'r-medio' ? 'medio' : 'baixo'}"><div class="row">${chip(x.situacao, SIT[x.situacao] || 'st')}<span class="small mut">${esc(x.os)}</span></div><h3>${esc(x.despesa)}</h3><p>${esc(x.texto)}</p></div>`).join('')}</div>
+  <div class="pgrid">${(r.cruzamento || []).map(x => `<div class="card ach ${SIT[x.situacao] === 'r-alto' ? 'alto' : SIT[x.situacao] === 'r-medio' ? 'medio' : 'baixo'}"><div class="row">${chip(x.situacao, SIT[x.situacao] || 'st')}<span class="small mut">${esc(x.os)}</span></div><h3>${esc(x.despesa)}</h3><p>${esc(x.texto)}</p></div>`).join('')}</div>
 
   <h2 id="osPrest">Prestadores externos</h2>
   <div class="pgrid">${r.prestadores.map(x => `<div class="card dsp"><b>${esc(x.nome)}</b>
@@ -403,7 +540,7 @@ function renderOS(p, snap) {
     <dl><dt>Aberta em</dt><dd>${esc(x.aberta_em)}</dd><dt>Pendência</dt><dd>${esc(x.pendencia)}</dd>${x.prestador ? `<dt>Prestador</dt><dd>${esc(x.prestador)}</dd>` : ''}
     <dt>Custo</dt><dd>deslocamento ${brl(x.desloc)} · material ${brl(x.material)}${x.prestador_estimado ? ' · prestador ' + brl(x.prestador_estimado) : ''}${x.estac ? ' · estac. ' + brl(x.estac) : ''}${x.horas_previstas ? ' · ' + nf(x.horas_previstas, 1) + ' h de mão de obra' : ''}</dd>
     ${x.material_itens && x.material_itens.length ? `<dt>Material</dt><dd>${x.material_itens.map(i => nf(i.qtd, 0) + ' × ' + esc(i.item) + ' a ' + brl(i.preco)).join('; ')}</dd>` : ''}
-    <dt>Confiança</dt><dd>${esc(x.confianca)}</dd></dl>
+    <dt>Confiança</dt><dd>${esc(x.confianca)}</dd>${RQ.porOS[String(x.os)] ? `<dt>Reembolsos</dt><dd>${RQ.porOS[String(x.os)].map(i => '#' + esc(i.rel) + ' · ' + esc(i.forn) + ' ' + brl(i.valor)).join('; ')}</dd>` : ''}</dl>
     ${x.alertas.length ? `<div class="row">${x.alertas.map(a => chip(a, 'r-alto')).join('')}</div>` : ''}</div>`).join('')}</div>`;
   filtraOS();
 }
