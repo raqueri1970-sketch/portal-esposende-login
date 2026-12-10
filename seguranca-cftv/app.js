@@ -677,7 +677,7 @@ async function processar() {
   await sb.rpc('cftv_auditar');
   await recarregar(); irPara('importar');
   $('resImp').innerHTML = `<h2>Resultado da importação nº ${imp.id}</h2><div class="info">${Object.entries(cont).map(([k, v]) => `${v} ${k}`).join(' · ')}. Notas "conferir" já entram nos totais; confirme loja e natureza na aba Conferência.</div>` +
-    tabela([{t: 'Arquivo', f: r => esc(r.nome)}, {t: 'Resultado', f: r => chip(r.resultado, {inserido: 'ok', planilha: 'ok', anexado: 'ok', conferir: 'warn', duplicado: 'neu', erro: 'bad', ignorado: 'neu'}[r.resultado])},
+    tabela([{t: 'Arquivo', f: r => esc(r.nome)}, {t: 'Resultado', f: r => chip(r.resultado, {inserido: 'ok', planilha: 'ok', anexado: 'ok', conferir: 'warn', relido: 'ok', duplicado: 'neu', erro: 'bad', ignorado: 'neu'}[r.resultado])},
       {t: 'Lido', f: r => esc(r.resumo || '')}, {t: 'Mensagem', f: r => esc(r.mensagem || '')}], res, {clic: r => r.documento_id ? `verDoc(${r.documento_id})` : ''});
 }
 async function historico() {
@@ -707,7 +707,9 @@ function rConferir() {
   const ro = !podeEditar();
   $('conteudo').innerHTML = `<div class="info">${l.length} documento(s) aguardando conferência (${brl(soma(l, d => d.valor_total))}). Eles já entram nos totais com a loja e a natureza sugeridas;
     ao confirmar, a loja fica gravada e o CNPJ da filial passa a identificar a loja nas próximas notas.</div>
-    ${ro ? '<div class="aviso">Seu perfil é somente leitura.</div>' : ''}
+    ${ro ? '<div class="aviso">Seu perfil é somente leitura.</div>' : `<div class="noprint" style="margin:6px 0"><button class="btn peq" id="bReler" onclick="relerPendentes()"
+      title="Lê de novo o PDF guardado de cada nota pendente com o leitor atualizado (data, itens, loja). Notas já conferidas não são alteradas.">Reler notas pendentes</button>
+      <span class="sub" id="relerTxt"></span></div>`}
     ${tabela([{t: 'Nota', f: d => `<a href="#" onclick="verDoc(${d.id});return false">${esc(d.tipo)} ${esc(d.numero || '?')}</a><div class="sub">${dBR(d.emissao)} · ${esc((d.arquivo_nome || '').slice(0, 40))}</div>`},
       {t: 'Valor', n: 1, f: d => brl(d.valor_total)},
       {t: 'Motivos', f: d => (d.conferir || []).map(m => `<div class="sub">• ${esc(m)}</div>`).join('')},
@@ -716,6 +718,36 @@ function rConferir() {
       {t: 'Finalidade', f: d => `<select id="cf${d.id}" ${ro ? 'disabled' : ''}>${[['nao_informada', 'Não informada'], ['ampliacao', 'Ampliação'], ['substituicao', 'Substituição']].map(([k, v]) => `<option value="${k}" ${k === d.finalidade ? 'selected' : ''}>${v}</option>`).join('')}</select>`},
       {t: '', f: d => ro ? '' : `<button class="btn pri peq" onclick="conferir(${d.id},'ok')">Confirmar</button> <button class="btn perigo peq" onclick="conferir(${d.id},'descartado')">Descartar</button>`}], l,
       {vazio: 'Nada para conferir. 👍'})}`;
+}
+// Relê o PDF/XML guardado das notas pendentes (não conferidas) com o leitor atual e regrava cabeçalho e itens.
+async function relerPendentes() {
+  if (!podeEditar()) return toast('Seu perfil é somente leitura.');
+  const l = S.docs.filter(d => d.status === 'conferir' && !d.conferido_em && d.arquivo_path && /\.(pdf|xml)$/i.test(d.arquivo_path));
+  if (!l.length) return toast('Nenhuma nota pendente com arquivo guardado.');
+  if (!confirm(`Reler ${l.length} nota(s) pendente(s) a partir do arquivo guardado? Data, itens, natureza e loja sugerida serão regravados.`)) return;
+  $('bReler').disabled = true;
+  let ok = 0; const falhas = [];
+  for (let i = 0; i < l.length; i++) {
+    const doc = l[i];
+    $('relerTxt').textContent = `${i + 1}/${l.length} · ${doc.arquivo_nome || doc.numero || doc.id}`;
+    try {
+      const {data: blob, error: eDl} = await sb.storage.from('cftv-documentos').download(doc.arquivo_path);
+      if (eDl) throw eDl;
+      const nome = doc.arquivo_nome || doc.arquivo_path;
+      let d;
+      if (/\.xml$/i.test(doc.arquivo_path)) { d = lerXml(await blob.text(), nome); if (!d) throw new Error('XML sem infNFe.'); }
+      else { const lido = await lerPdf(await blob.arrayBuffer()); d = L.lerDocumento(lido.itens, nome, {lojas: lojasLeitor(), cnpjs: cnpjsMapa(), ocr: lido.ocr}); }
+      const {loja_candidatos, avisos, ...p} = d;
+      const {data, error} = await sb.rpc('cftv_reler_documento', {p_id: doc.id, p: {...p, arquivo_nome: nome}});
+      if (error) throw error;
+      if (data.resultado === 'relido') ok++; else falhas.push(`${doc.numero || doc.id}: ${data.mensagem}`);
+    } catch (e) { falhas.push(`${doc.numero || doc.id}: ${e.message}`); }
+  }
+  $('relerTxt').textContent = 'Atualizando totais e auditoria…';
+  await sb.rpc('cftv_reconciliar');
+  await sb.rpc('cftv_auditar');
+  await recarregar(); irPara('conferir');
+  toast(`${ok} nota(s) relida(s).` + (falhas.length ? ` Falhas: ${falhas.join(' · ')}` : ''));
 }
 async function conferir(id, st) {
   if (st === 'descartado' && !confirm('Descartar esta nota? Ela deixa de ser somada (fica registrada no histórico).')) return;

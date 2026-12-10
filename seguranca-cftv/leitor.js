@@ -194,7 +194,7 @@
     d.natureza_operacao = cel(itens, /^NATUREZA DA OPERACAO$/);
     d.destinatario = cel(itens, /^NOME ?\/ ?RAZAO SOCIAL$/, o);
     d.destinatario_cnpj = cnpjFmt(cel(itens, /^CNPJ ?\/ ?CPF$/, o));
-    d.emissao = data(cel(itens, /^DATA DA EMISSAO$/, o));
+    d.emissao = data(cel(itens, /^DATA D[AE] EMISSAO$/, o));
     d.destinatario_endereco = cel(itens, /^ENDERECO$/, o);
     d.destinatario_bairro = cel(itens, /^BAIRRO ?\/ ?DISTRITO$/, o);
     d.destinatario_municipio = cel(itens, /^MUNICIPIO$/, o);
@@ -204,7 +204,7 @@
     d.seguro = num(cel(itens, /^VALOR DO SEGURO$/)) || 0;
     d.desconto = num(cel(itens, /^DESCONTO$/)) || 0;
     d.outras = num(cel(itens, /^OUTRAS DESPESAS$/)) || 0;
-    d.ipi = num(cel(itens, /^VALOR TOTAL IPI$/)) || 0;
+    d.ipi = num(cel(itens, /^VALOR TOTAL (DO )?IPI$|^VALOR DO IPI$/)) || 0;
     d.valor_total = num(cel(itens, /^V\. TOTAL DA NOTA$|^VALOR TOTAL DA NOTA$/));
     const mp = txt.match(/Pedido:\s*(\d+)/i);
     d.pedido = mp ? mp[1] : null;
@@ -216,12 +216,61 @@
   }
   const fmtQ = q => q === null ? '?' : (Number.isInteger(q) ? String(q) : String(q).replace('.', ','));
 
+  // Layout "empilhado" (DANFE da reforma tributária, ex.: Pontti Web/NFePHP): cada item ocupa várias linhas.
+  //   0153 - CABO UTP CAT 5E      CST..... 0102   18,20   5,50   100,10   (tributos…)
+  //   SEM GTIN                    CFOP.. 6101     [MT]
+  //                [NCM 00000000]
+  // A descrição continua nas linhas de baixo até o GTIN ("SEM GTIN" ou 8–14 dígitos); o NCM vem entre colchetes.
+  const RX_CST_EMP = /^CST\.*\s*(\d{2,4})$/, RX_CFOP_EMP = /^CFOP\.*\s*([1-7]\d{3})$/;
+  function itensEmpilhados(pi, p) {
+    const out = [];
+    const hDesc = pi.find(i => /^DESCRICAO DO PRODUTO/.test(norm(i.s)));
+    const hVt = pi.find(i => /^VLR\.? TOTAL$|^V(ALOR|\.)? ?TOTAL$/.test(norm(i.s)) && (!hDesc || Math.abs(i.y - hDesc.y) < 6));
+    const yIni = hDesc ? hDesc.y + 2 : -1;
+    const yFim = (pi.find(i => /^DADOS ADICIONAIS$|^CALCULO DO ISSQN$/.test(norm(i.s)) && i.y > yIni) || {y: 1e9}).y;
+    const csts = pi.filter(i => RX_CST_EMP.test(norm(i.s)) && i.y > yIni && i.y < yFim).sort((a, b) => a.y - b.y);
+    // fim da coluna de valores: logo depois do "VLR TOTAL" (à direita começam bases, alíquotas e tributos)
+    const xValFim = hVt ? hVt.x + hVt.w + 12 : 320;
+    csts.forEach((cst, k) => {
+      const y0 = cst.y - 2.5, y1 = k + 1 < csts.length ? csts[k + 1].y - 2.5 : yFim;
+      const bloco = pi.filter(i => i.y >= y0 && i.y < y1);
+      const xDescFim = cst.x - 2;
+      const naLinha = bloco.filter(i => Math.abs(i.y - cst.y) <= 2).sort((a, b) => a.x - b.x);
+      const nums = naLinha.filter(i => i.x > cst.x + (cst.w || 20) - 1 && i.x < xValFim).flatMap(i => i.s.split(/\s+/)).filter(s => /\d/.test(s));
+      const [q, vu, vt] = nums;
+      const cfopP = bloco.find(i => RX_CFOP_EMP.test(norm(i.s)));
+      const unP = bloco.find(i => /^\[[A-Z0-9]{1,6}\]$/i.test(i.s.trim()) && i.x > xDescFim && i.x < xValFim);
+      // coluna da descrição, em ordem de leitura
+      const desc = bloco.filter(i => i.x < xDescFim).sort((a, b) => a.y - b.y || a.x - b.x);
+      let cod = null, ncm = null, partes = [], parou = false;
+      desc.forEach((d, j) => {
+        let s = d.s.trim();
+        const mN = s.match(/^\[?NCM[:\s]*(\d{8})\]?$/i);
+        if (mN) { ncm = mN[1]; return; }
+        if (j === 0) {
+          const mC = s.match(/^([A-Z0-9.\-/]{1,20})\s+-\s+(.+)$/i);
+          if (mC) { cod = mC[1]; s = mC[2]; }
+          partes.push(s); return;
+        }
+        if (parou) return;
+        if (/^(SEM\s*GTIN|\d{8,14})(\s|$)/i.test(s)) { parou = true; return; }
+        partes.push(s);
+      });
+      const qn = num(q), vun = num(vu), vtn = r2(num(vt));
+      if (vtn === null && qn === null) return;
+      out.push({codigo: cod, descricao: partes.join(' '), ncm, cfop: cfopP ? norm(cfopP.s).match(RX_CFOP_EMP)[1] : null,
+        unidade: unP ? unP.s.trim().replace(/[[\]]/g, '') : null, quantidade: qn, valor_unit: vun, valor_total: vtn, desconto: 0, _p: p});
+    });
+    return out;
+  }
+
   // Linhas de produto: localizadas pela coluna CFOP (4 dígitos) + quantidade/valores, em todas as páginas.
   function itensDANFE(itens) {
     const out = [];
     const paginas = [...new Set(itens.map(i => i.p))];
     for (const p of paginas) {
       const pi = itens.filter(i => i.p === p);
+      if (pi.some(i => RX_CFOP_EMP.test(norm(i.s)))) { out.push(...itensEmpilhados(pi, p)); continue; }
       const hDesc = pi.find(i => /^DESCRICAO DO PRODUTO/.test(norm(i.s)));
       const hNcm = pi.find(i => /^NCM/.test(norm(i.s)));
       const hCfop = pi.find(i => /^CFOP$/.test(norm(i.s)));
