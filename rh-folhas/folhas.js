@@ -640,11 +640,12 @@ function renderPrevisoesFolhas(){
 function renderFolhasBanner(){
   const el = document.getElementById('folhas-banner'); if(!el) return;
   const L = folhasOrdenadas();
+  if(!L.length && !FOLHAS_READY){ el.innerHTML = `<div class="folhas-banner"><div><b>🗓️ Carregando as folhas mensais da nuvem…</b></div></div>`; return; }
   if(!L.length){ el.innerHTML = `<div class="folhas-banner"><div><b>📥 Nenhuma folha mensal carregada</b><div class="sub">Importe os arquivos FOLHA MM-AAAA.xlsx para ativar histórico, comparativo e previsões.</div></div><button class="dash-btn" onclick="gotoPage('pg-importar')">📥 Importar folhas</button></div>`; return; }
   const u = resumoFolha(L[L.length-1].comp), imp = L.filter(c=>c.origem==='local').length;
   el.innerHTML = `<div class="folhas-banner">
     <div><b>🗓️ Folhas carregadas: ${L.length} competência(s) — ${esc(compLabel(L[0].comp))} a ${esc(compLabel(L[L.length-1].comp))}</b>
-    <div class="sub">Última folha (${esc(compLabel(u.comp))}): bruto ${fmtR(u.bruto)} · líquido ${fmtR(u.liq)} · ${fmtN(u.ativos)} ativos · ${fmtN(u.desligados)} desligados${imp?` · ⚠️ ${imp} só neste navegador (pendente de envio à nuvem)`:''}. O parecer abaixo é da auditoria completa ${esc(compLabel(D.meta.competencia_folha))}.</div></div>
+    <div class="sub">Última folha (${esc(compLabel(u.comp))}): bruto ${fmtR(u.bruto)} · líquido ${fmtR(u.liq)} · ${fmtN(u.ativos)} ativos · ${fmtN(u.desligados)} desligados${imp?` · ⚠️ ${imp} só neste navegador (pendente de envio à nuvem)`:''}. O parecer abaixo é da folha em análise (barra acima); a auditoria completa ${esc(compLabel(D.meta.competencia_folha))} fica recolhida mais abaixo.</div></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="dash-btn" onclick="FOLHA_SEL='${esc(u.comp)}';renderFolhaComp();gotoPage('pg-folhas')">Ver folha ${esc(compLabel(u.comp))}</button><button class="dash-btn" onclick="gotoPage('pg-historico')">📈 Histórico</button><button class="dash-btn primary-imp" onclick="gotoPage('pg-importar')">📥 Importar folhas</button></div></div>`;
 }
 function renderBasesFolhas(){

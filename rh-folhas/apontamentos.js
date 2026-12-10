@@ -17,8 +17,10 @@
   function pessoa(m, e, extra) { return { m: m, nome: e[FX.nome], loja: e[FX.cct] || e[FX.cc] || '', cargo: e[FX.cargo] || '', sit: e[FX.sit] || '', x: extra || '' }; }
 
   var LISTA = [], ULT = null;
-  function calcular() {
+  function calcular(comp) {
     var L = folhasOrdenadas(); if (!L.length) return [];
+    comp = comp || window.RHF_COMP_SEL; // folha escolhida na Visão Executiva (visao-folha.js); sem escolha = a última
+    if (comp) { var ix = L.findIndex(function (f) { return f.comp === comp; }); if (ix >= 0) L = L.slice(0, ix + 1); }
     var at = L[L.length - 1], ant = L.length > 1 ? L[L.length - 2] : null, refs = L.slice(-4, -1), cat = at.cat || {}, out = [], ini = compIni(at.comp), c = lbl(at.comp);
     var add = function (o, ps, val) { if (!ps.length) return; o.n = ps.length; o.u = o.u || 'funcionário(s)'; o.R = ps.reduce(function (s, p) { return s + (val(p) || 0); }, 0); o.ps = ps; o.nomes = ps.map(function (p) { return p.nome + ' (' + p.m + ' · ' + p.loja + ')' + (p.x ? ' — ' + p.x : ''); }); o.abrir = function () { abrirLista(o); }; out.push(o); };
     var F = at.f || {}, ents = Object.keys(F).map(function (m) { return [m, F[m]]; });
@@ -89,18 +91,19 @@
   var ASS = '';
   function render() {
     if (!pronto()) return;
-    var L = folhasOrdenadas(), sig = L.map(function (f) { return f.comp + ':' + (f.linhas || 0); }).join('|');
+    var L = folhasOrdenadas(), sig = (window.RHF_COMP_SEL || '') + '#' + L.map(function (f) { return f.comp + ':' + (f.linhas || 0); }).join('|');
     if (sig === ASS && document.getElementById('rhap-folhas-full')) return; ASS = sig;
     var lista = L.length ? calcular() : [];
     var botoes = '<div style="display:flex;gap:8px;margin:6px 0 8px"><button class="dash-btn" onclick="rhapFolhasImprimir()">🖨 Relatório</button><button class="dash-btn" onclick="rhapFolhasExcel()">⬇ Excel</button></div>';
     var full = document.getElementById('rhap-folhas-full'), anc = document.getElementById('anomalias-content');
     if (!full && anc) { full = document.createElement('div'); full.id = 'rhap-folhas-full'; anc.parentNode.insertBefore(full, anc); }
-    if (full) { full.innerHTML = L.length ? RHAp.bloco(lista, { titulo: 'Apontamentos de auditoria · folha ' + lbl(L[L.length - 1].comp), nota: 'folha mais recente comparada com as anteriores · clique para ver quem compõe e abrir o histórico do funcionário.' }) + botoes : ''; RHAp.ligar(full, lista); }
+    if (full) { full.innerHTML = L.length ? RHAp.bloco(lista, { titulo: 'Apontamentos de auditoria · folha ' + lbl(ULT.comp), nota: (ULT.comp === L[L.length - 1].comp ? 'folha mais recente' : 'folha escolhida na Visão Executiva') + ' comparada com as anteriores · clique para ver quem compõe e abrir o histórico do funcionário.' }) + botoes : ''; RHAp.ligar(full, lista); }
     var top = document.getElementById('rhap-folhas-top'), ban = document.getElementById('folhas-banner');
     if (!top && ban) { top = document.createElement('div'); top.id = 'rhap-folhas-top'; ban.parentNode.insertBefore(top, ban.nextSibling); }
-    if (top) { top.innerHTML = lista.length ? RHAp.bloco(lista, { lim: 3, titulo: 'Principais apontamentos de auditoria · folha ' + lbl(L[L.length - 1].comp), nota: 'os 3 mais graves — todos em Anomalias.' }) + botoes : ''; RHAp.ligar(top, lista); }
+    if (top) { top.innerHTML = lista.length ? RHAp.bloco(lista, { lim: 3, titulo: 'Principais apontamentos de auditoria · folha ' + lbl(ULT.comp), nota: 'os 3 mais graves — todos em Anomalias.' }) + botoes : ''; RHAp.ligar(top, lista); }
   }
   function carregarComum(ok) { if (window.RHAp) return ok(); var s = document.createElement('script'); s.src = BASE + 'rh-apontamentos.js?v=20261203-1'; s.onload = ok; document.head.appendChild(s); }
   carregarComum(function () { render(); setInterval(function () { try { render(); } catch (e) { console.warn('[RH] apontamentos:', e); } }, 3000); });
-  window.rhapFolhasCalcular = function () { return pronto() ? calcular() : []; };
+  window.rhapFolhasCalcular = function (comp) { return pronto() ? calcular(comp) : []; };
+  window.rhapFolhasRender = function () { ASS = ''; try { render(); } catch (e) {} };
 })();

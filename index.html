@@ -913,7 +913,7 @@ async function openPortal(){
   // Descontos de Funcionários: nova versão (base compartilhada em cmpaud_cargas, pesquisa inteligente, suspeitas, relatórios com data e nº da venda).
   if(!perfilSemFolha())html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('descontos-funcionarios-patch.js?v=20261203-1',location.href).href+'"></scr'+'ipt>');
   // Central de Auditoria RH: importar várias folhas de uma vez (Dados → Importar Folhas), Folhas por Competência e histórico 01–10/2026.
-  if(!perfilSemFolha())html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('rh-folhas-patch.js?v=20261210-bh',location.href).href+'"></scr'+'ipt>');
+  if(!perfilSemFolha())html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('rh-folhas-patch.js?v=20261210-vf',location.href).href+'"></scr'+'ipt>');
   // Rescisões: importação em lote e conciliação na Central de Auditoria RH.
   if(!perfilSemFolha())html=inserirAntesDoFimDoBody(html,'<scr'+'ipt src="'+new URL('rh-rescisoes-patch.js?v=20261204-1',location.href).href+'"></scr'+'ipt>');
   // Menus e cobertura integrada de dados dentro da Central de Auditoria RH.
