@@ -6,6 +6,7 @@
 <title>Base Mãe · Esposende</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="bases-hub.js?v=20261210-1"></script>
 <style>
 :root{--bg:#07111f;--card:#101c2d;--line:#24364d;--blue:#2188ff;--ok:#21c77a;--warn:#f5b942;--bad:#ff6374;--txt:#f4f7fb;--mut:#9eb0c7}
 *{box-sizing:border-box}
@@ -227,7 +228,7 @@ async function validarArquivo(tipo,inputId){
     const file=document.getElementById(inputId).files[0];if(!file)throw Error('Selecione um arquivo primeiro.');
     const raw=await lerPlanilha(file);if(!raw.length)throw Error('O arquivo não possui linhas de dados.');
     const fn={funcionarios:normalizarFuncionarios,lojas:normalizarLojas,regionais:normalizarRegionais,setores:normalizarSetores}[tipo];
-    const v=fn(raw);v.file=file.name;v.total=raw.length;
+    const v=fn(raw);v.file=file.name;v.total=raw.length;v.fileObj=file;
     if(v.erros.length){setResult(tipo,'Bloqueado: '+v.erros.slice(0,5).join(' | ')+(v.erros.length>5?' | +'+(v.erros.length-5)+' erros':''),'bad');return}
     estado[tipo]=v;enableApply(tipo,true);
     const av=v.avisos.length?' Avisos: '+v.avisos.slice(0,3).join(' | '):'';
@@ -257,6 +258,8 @@ async function aplicarArquivo(tipo){
     if(tipo==='setores')await upsertChunks('portal_setores',v.rows,'codigo');
     await registrarImportacao(tipo,v);
     setResult(tipo,'Concluído: '+v.rows.length+' linhas aplicadas com segurança.','ok');
+    // Bases únicas (10/12/2026): o mesmo arquivo segue para o Crediário e para a "base mais recente" do Portal (Descontos)
+    if(window.BasesHub&&v.fileObj&&tipo!=='setores')BasesHub.publicarEmSegundoPlano(v.fileObj,{sb,origem:'base-mae',pular:['basemae']});
     estado[tipo]=null;
     await carregarRefs();await carregarHistorico();
   }catch(e){

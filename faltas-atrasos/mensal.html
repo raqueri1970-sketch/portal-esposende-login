@@ -7,6 +7,7 @@
 <meta name="theme-color" content="#080f1c">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="ponto-mensal-core.js?v=20261202-1"></script>
+<script src="../bases-hub.js?v=20261210-1"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:dark;--pm-bg:#070b13;--pm-panel:#0b1422;--pm-border:#1d2b40;--pm-text:#edf4fc;--pm-muted:#91a4ba}
@@ -165,9 +166,27 @@ async function pmInit(){
     if(a.error||!a.data?.user){pmEl('pmSession').textContent='Sem sessão do Portal';pmAlert('Entre no Portal com usuário de RH para ver e carregar os espelhos (a base é privada).','red');return}
     pmUser=a.data.user;pmEl('pmSession').textContent='Conectado · '+(pmUser.email||'');
     await Promise.all([pmLoadRows(false),pmLoadReg(),pmLoadFolhas(),pmLoadDesl()]);
-    await pmRender();pmStoreScan();
+    await pmRender();pmStoreScan();pmFolhaSig=await pmFolhaAssinatura();
   }catch(e){console.error(e);pmAlert('Não foi possível abrir a base: '+pmEsc(e.message||e),'red')}
 }
+/* Bases únicas (10/12/2026): folha, espelho ou loja→regional carregados em QUALQUER módulo do Portal entram aqui
+   sem precisar recarregar a página — aviso do bases-hub.js e conferência na nuvem ao voltar para a aba. */
+let pmFolhaSig='',pmRecarregando=false;
+async function pmFolhaAssinatura(){
+  if(!pmSb)return '';
+  const [f,p]=await Promise.all([pmSb.from('rh_folhas_competencias').select('competencia,enviado_em').order('ordem'),pmSb.from('rh_ponto_mensal').select('competencia,enviado_em').order('competencia')]);
+  return JSON.stringify([f.data||[],p.data||[]]);
+}
+async function pmRecarregarBases(motivo){
+  if(!pmSb||!pmUser||pmRecarregando)return;pmRecarregando=true;
+  try{await Promise.all([pmLoadRows(false),pmLoadReg(),pmLoadFolhas()]);pmDados.clear();await pmRender();pmFolhaSig=await pmFolhaAssinatura();
+    console.info('[Ponto mensal] bases recarregadas:',motivo||'')}
+  catch(e){console.warn('[Ponto mensal] recarregar:',e.message||e)}
+  finally{pmRecarregando=false}
+}
+if(window.BasesHub)BasesHub.aoAtualizar(m=>pmRecarregarBases('publicado em outro módulo: '+(m&&m.base||'')));
+document.addEventListener('visibilitychange',async()=>{if(document.visibilityState!=='visible'||!pmSb||!pmUser)return;
+  try{const s=await pmFolhaAssinatura();if(s&&pmFolhaSig&&s!==pmFolhaSig)pmRecarregarBases('nuvem mudou')}catch(e){}});
 async function pmLoadRows(render=true){
   const r=await pmSb.from('rh_ponto_mensal').select('competencia,rotulo,periodo_ini,periodo_fim,arquivo,pdf_path,paginas,pessoas,totais,regra,enviado_em,enviado_por_email').order('competencia');
   if(r.error){pmAlert('Sem acesso ao histórico mensal: '+pmEsc(r.error.message),'red');return}

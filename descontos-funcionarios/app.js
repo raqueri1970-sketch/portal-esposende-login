@@ -53,6 +53,45 @@ async function iniciar() {
   ligarTela();
   await recarregarNuvem(false);
   setInterval(conferirNovaCarga, 60000);
+  bhCarregarRecentes();
+  if (window.BasesHub) BasesHub.aoAtualizar(m => { if (m && (m.base === 'ativos' || m.base === 'regionais')) bhCarregarRecentes(); });
+}
+
+// ---------------- Bases únicas do Portal (bases-hub.js, 10/12/2026) ----------------
+// Funcionários Ativos / Regional carregados em OUTRO módulo (Faltas e Atrasos, Crediário, Base Mãe…) ficam em
+// portal_bases_recentes. Se forem mais novos que os da carga atual daqui, a tela oferece usar sem carregar de novo.
+let BH_REC = {};
+const BH_TIPO = {funcionarios: 'ativos', regional: 'regionais'};
+async function bhCarregarRecentes() {
+  if (!window.BasesHub) return;
+  for (const t of Object.keys(BH_TIPO)) {
+    try { BH_REC[t] = await BasesHub.recente(sb, BH_TIPO[t]); } catch (e) { BH_REC[t] = null; console.warn('[Descontos] base do Portal:', e.message || e); }
+  }
+  const pend = bhPendentes();
+  if (pend.length) avisoTopo('warn', `Há ${pend.map(t => t === 'funcionarios' ? 'Funcionários Ativos' : 'Regional').join(' e ')} mais novo(s) no Portal, carregado(s) em outro módulo. <button class="btn" onclick="abrirAba('carregar')">Ver e usar</button>`, 'bh');
+  else if ($('aviso-bh')) $('aviso-bh').remove();
+  if ($('bhRec')) $('bhRec').innerHTML = bhRecHtml();
+}
+function bhPendentes() {
+  const a = CARGA ? CARGA.arquivos || {} : {};
+  return Object.keys(BH_TIPO).filter(t => { const r = BH_REC[t]; if (!r || NOVOS[t]) return false;
+    return !a[t] || !a[t].em || new Date(r.enviado_em) > new Date(a[t].em); });
+}
+function bhRecHtml() {
+  const p = bhPendentes(); if (!p.length) return '';
+  return `<div class="df-aviso warn">${p.map(t => { const r = BH_REC[t];
+    return `🔗 <b>${t === 'funcionarios' ? 'Funcionários Ativos' : 'Regional'}</b> mais novo no Portal: ${esc(r.arquivo)} · ${nf((r.linhas || []).length - 1)} linhas · enviado em ${new Date(r.enviado_em).toLocaleString('pt-BR')}${r.enviado_por_email ? ' por ' + esc(r.enviado_por_email) : ''}${r.origem ? ' (pelo módulo ' + esc(r.origem) + ')' : ''} <button class="btn" onclick="bhUsar('${t}')">Usar esta base</button>`; }).join('<br>')}
+    <div class="sub">Depois de "Usar", confira e clique em ☁ Enviar para a nuvem para recalcular os descontos com a base nova.</div></div>`;
+}
+function bhUsar(t) {
+  const r = BH_REC[t]; if (!r) return;
+  try {
+    const dados = t === 'funcionarios' ? DF.lerFuncionarios(r.linhas) : DF.lerRegional(r.linhas);
+    if (!dados.length) throw new Error('sem linhas');
+    NOVOS[t] = {nome: r.arquivo + ' (base do Portal)', dados, tam: 0};
+    if (!bhPendentes().length && $('aviso-bh')) $('aviso-bh').remove();
+    desenhar(); toast(`${t === 'funcionarios' ? 'Funcionários Ativos' : 'Regional'} do Portal selecionado (${nf(dados.length)} linhas). Clique em ☁ Enviar para a nuvem.`, 7000);
+  } catch (e) { toast('Não consegui usar a base do Portal: ' + (e.message || e), 7000); }
 }
 
 // ---------------- nuvem ----------------
@@ -834,6 +873,7 @@ function telaCarregar(el) {
   el.innerHTML = `<h2>Carregar arquivos e enviar para a nuvem</h2>
     <div class="df-aviso ok" style="margin-top:0">Pode enviar os 3 arquivos juntos ou só o que mudou: o que não for enviado continua o da base atual da nuvem. Assim que o envio termina, <b>todos os usuários</b> passam a ver a base nova (a tela confere a nuvem a cada minuto).</div>
     <div class="df-up" id="up" tabindex="0">📂 <b>Arraste aqui</b> ou clique para escolher — Base de Descontos (.csv/.xlsx), Funcionários Ativos (.xlsx) e Regional (.xlsx). O tipo é reconhecido pelo conteúdo.<input type="file" id="upIn" multiple accept=".csv,.xlsx,.xls,.txt" class="hidden"></div>
+    <div id="bhRec">${bhRecHtml()}</div>
     <div class="df-arqs">${['descontos', 'funcionarios', 'regional'].map(t => `<div><b>${{descontos: 'Base de Descontos', funcionarios: 'Funcionários Ativos', regional: 'Regional'}[t]}</b><div class="sub">${NOVOS[t] ? `<span class="vok">Novo: ${esc(NOVOS[t].nome)} · ${nf(NOVOS[t].dados.length)} linhas</span>` : a[t] ? 'Na nuvem: ' + esc(a[t].nome) + ' · ' + nf(a[t].linhas) + ' linhas' : '<span class="vwarn">Ainda não carregado</span>'}</div></div>`).join('')}</div>
     <div id="upMsg"></div>
     <div class="df-acoes" style="margin-top:12px"><button class="btn verde" id="btEnviar" ${Object.keys(NOVOS).length ? '' : 'disabled'} onclick="enviar()">☁ Enviar para a nuvem</button><button class="btn" onclick="NOVOS={};desenhar()">Limpar seleção</button></div>
@@ -869,7 +909,7 @@ async function lerArquivos(files) {
       if (!t) { msg.push(`<span class="vbad">${esc(f.name)}: não reconheci o arquivo (esperado: Base de Descontos, Funcionários Ativos ou Regional).</span>`); continue; }
       const dados = t === 'descontos' ? DF.lerDescontos(rows) : t === 'funcionarios' ? DF.lerFuncionarios(rows) : DF.lerRegional(rows);
       if (!dados.length) throw new Error('arquivo sem linhas');
-      NOVOS[t] = {nome: f.name, dados, tam: f.size};
+      NOVOS[t] = {nome: f.name, dados, tam: f.size, file: f};
       msg.push(`<span class="vok">${esc(f.name)} → ${{descontos: 'Base de Descontos', funcionarios: 'Funcionários Ativos', regional: 'Regional'}[t]} (${nf(dados.length)} linhas)</span>`);
     } catch (e) { msg.push(`<span class="vbad">${esc(f.name)}: ${esc(e.message || e)}</span>`); }
   }
@@ -914,6 +954,9 @@ async function enviar() {
     }
     const at = await sb.rpc('cmpaud_ativar_carga', {p_id: id}); if (at.error) throw at.error;
     sp.style.width = '100%';
+    // Bases únicas (10/12/2026): Funcionários Ativos e Regional enviados aqui também atualizam a Base Mãe
+    // (Faltas, Comercial, Remanejo), o Crediário e a "base mais recente" do Portal
+    if (window.BasesHub) ['funcionarios', 'regional'].forEach(t => { if (NOVOS[t] && NOVOS[t].file) BasesHub.publicarEmSegundoPlano(NOVOS[t].file, {sb, origem: 'descontos'}); });
     NOVOS = {}; CARGA = null;
     await recarregarNuvem(false);
     toast('✅ Base enviada para a nuvem. Todos os usuários já veem a versão nova.', 7000);

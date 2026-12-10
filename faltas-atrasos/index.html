@@ -8,6 +8,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="ponto-mensal-core.js?v=20261202-1"></script>
+<script src="../bases-hub.js?v=20261210-1"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:dark;--fa-bg:#070b13;--fa-panel:#0b1422;--fa-panel2:#101b2b;--fa-border:#1d2b40;--fa-text:#edf4fc;--fa-muted:#91a4ba;--fa-blue:#3b82f6;--fa-blue-soft:rgba(59,130,246,.14);--fa-green:#18b982;--fa-green-soft:rgba(24,185,130,.12);--fa-amber:#f3ad38;--fa-amber-soft:rgba(243,173,56,.12);--fa-red:#ff526b;--fa-red-soft:rgba(255,82,107,.12)}
@@ -550,6 +551,9 @@ async function faAddFiles(list){
       fa$('faProgress').textContent='Preparando '+f.name+'…';await faTick();
       faInputs[r.kind]=r.kind==='point'?faExtractPoint(r):r.kind==='payroll'?faExtractPayroll(r):r.kind==='bank'?faExtractBank(r):faExtractRoster(r);if(r.kind==='bank')r.meta=faInputs.bank.meta;
       faSlots[r.kind]={file:{name:f.name},sheet:r.sheet,meta:r.meta,savedAt:null};
+      /* Bases únicas (10/12/2026): a folha e a base ATIVOS carregadas aqui valem para todo o Portal —
+         Central RH, Relatório da Diretoria · Ponto (R$), Rescisões, Crediário e Base Mãe (bases-hub.js) */
+      if((r.kind==='payroll'||r.kind==='roster')&&window.BasesHub&&faSb&&faPrivateUser)BasesHub.publicarEmSegundoPlano(f,{sb:faSb,origem:'faltas-atrasos'});
     }catch(e){console.error('[Faltas] leitura',e);rejects.push('<b>'+faEsc(f.name)+'</b>: não consegui abrir ('+faEsc(e.message||e)+').')}
   }
   fa$('faRejects').innerHTML=rejects.join('<br>');
