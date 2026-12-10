@@ -145,6 +145,8 @@ async function carregarFolhas(){
   renderFolhasTudo();
   if(NUVEM_OK && Object.keys(FOLHAS_LOCAL).length) enviarPendentes(false);
 }
+// folha publicada por outro módulo (Faltas e Atrasos, Crediário…) → relê a nuvem sem recarregar a página
+if(window.BasesHub) BasesHub.aoAtualizar(m=>{ if(m && m.base==='folha' && FOLHAS_READY) recarregarDaNuvem(); });
 async function recarregarDaNuvem(){
   for(const k of Object.keys(FOLHAS_NUVEM)) delete FOLHAS_NUVEM[k];
   FOLHAS_READY = false; renderFolhasTudo();
@@ -308,6 +310,8 @@ async function importarArquivosFolha(fileList){
         try{ appendAuditLog('IMPORTAÇÃO DE FOLHA', `${compLabel(C.comp)} — ${f.name}: ${C.linhas} linhas, ${nf} funcionários, bruto ${fmtR(b)}`); }catch(e){}
         FOLHA_SEL = C.comp; ok++;
       }
+      // Bases únicas (10/12/2026): a mesma folha vai também para o Crediário (verba 1260); a Central já gravou acima
+      if(window.BasesHub && typeof sb !== 'undefined' && sb) BasesHub.publicarEmSegundoPlano(f, {sb, origem:'central-rh', pular:['central']}).then(r=>{ if(r && r.resumo) logImport('🔗 ' + esc(r.resumo).replace(/\n/g,'<br>'), r.destinos.some(x=>x.st==='erro')?'warn':'ok'); });
     }catch(e){
       console.error(e);
       logImport(`❌ <b>${esc(f.name)}</b>: ${esc(e.message||e)}`, 'err');

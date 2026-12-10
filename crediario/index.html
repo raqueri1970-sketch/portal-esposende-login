@@ -364,6 +364,7 @@
 
 <script src="comum.js?v=20261030-foco"></script>
 <script src="../rh-apontamentos.js?v=20261203-1"></script>
+<script src="../bases-hub.js?v=20261210-1"></script>
 <script>
 // o Conferente de Crediário agora é do módulo: o script que o Portal injetava (conferente-crediario-ui.js) não roda mais aqui
 window.__conferenteCrediarioUI = window.__conferenteCrediario = true;
@@ -2546,7 +2547,7 @@ async function importar(tipo, file) {
     toast('Lendo ' + file.name + '…', 20000);
     const {abas, hash} = await lerArquivo(file);
     if (tipo === 'funcionarios') tipo = tipoFuncionarios(file.name, abas);
-    IMP = {tipo: tipoBase(tipo), origem: tipo === 'rh' ? 'rh' : '', arquivo: file.name, hashArq: hash, abas, dataPagFixa: ''};
+    IMP = {tipo: tipoBase(tipo), origem: tipo === 'rh' ? 'rh' : '', arquivo: file.name, hashArq: hash, abas, dataPagFixa: '', file};
     // a primeira aba ainda não importada; na folha, a aba "crediario" é a que vale (o que foi descontado)
     const livres = abas.map((a, k) => k).filter(k => !abaImportada(k));
     if (!livres.length) { const ja = D.arquivos.find(a => a.tipo === IMP.tipo && a.hash === hashAba(0)); toast(`Este arquivo já foi importado${ja ? ` em ${dtBR(ja.importado_em)} por ${quemCurto(ja.importado_por)} (como "${ja.nome}")` : ''}.`, 9000); return; }
@@ -2764,6 +2765,9 @@ async function gravarIMP() {
     const r2 = await sb.rpc('cred_importar', {p_arquivo: {tipo: 'desligados', nome: IMP.nome + ' › desligamentos', hash: hd}, p_linhas: ds});
     extra = r2.error ? `; desligamentos da folha não gravaram (${msgErro(r2.error)})` : `; ${qtd(ds.length)} desligamento(s) da folha entraram como ex-funcionários`;
   }
+  // Bases únicas (10/12/2026): a FOLHA e a base de funcionários carregadas aqui também vão para a Central RH,
+  // o Ponto/Relatório da Diretoria, as Rescisões e a Base Mãe (o Crediário já gravou acima)
+  if ((t === 'folha' || t === 'cadastro') && IMP.file && window.BasesHub) BasesHub.publicarEmSegundoPlano(IMP.file, {sb, origem: 'crediario', pular: ['crediario']});
   return `${TIPO_NOME[IMP.origem === 'rh' ? 'rh' : t]}: ${qtd(data.novas)} nova(s)` + extra + (data.atualizadas ? `, ${qtd(data.atualizadas)} já existiam` : '') + (data.alteradas ? `, ${qtd(data.alteradas)} com valor alterado` : '') + (data.ignoradas ? `, ${qtd(data.ignoradas)} repetida(s)` : '');
 }
 async function gravarImportacao() {
@@ -2812,7 +2816,7 @@ async function receberCentral(files) {
   for (const file of files) {
     try { toast('Lendo ' + file.name + '…', 20000);
       const {abas, hash} = await lerArquivo(file);
-      CENTRAL.push({id: novoId(), nome: file.name, abas, hashArq: hash, tipo: adivinharTipo(file.name, abas), aba: null, compModo: null, compFixa: null, st: '', msg: ''});
+      CENTRAL.push({id: novoId(), nome: file.name, abas, hashArq: hash, tipo: adivinharTipo(file.name, abas), aba: null, compModo: null, compFixa: null, st: '', msg: '', file});
     } catch (e) { CENTRAL.push({id: novoId(), nome: file.name, abas: [], tipo: '', st: 'erro', msg: 'não consegui ler: ' + msgErro(e)}); }
   }
   $('toast').style.display = 'none'; telaCentral();
@@ -2820,7 +2824,7 @@ async function receberCentral(files) {
 // prepara o item no IMP (a mesma leitura do card de cada tipo) e diz se pode gravar
 function prepararItem(it) {
   if (!it.tipo || !it.abas.length) return null;
-  IMP = {tipo: tipoBase(it.tipo), origem: it.tipo === 'rh' ? 'rh' : '', arquivo: it.nome, hashArq: it.hashArq, abas: it.abas, dataPagFixa: ''};
+  IMP = {tipo: tipoBase(it.tipo), origem: it.tipo === 'rh' ? 'rh' : '', arquivo: it.nome, hashArq: it.hashArq, abas: it.abas, dataPagFixa: '', file: it.file};
   const livres = it.abas.map((a, k) => k).filter(k => !abaImportada(k)), credi = livres.find(k => /credi/i.test(it.abas[k].nome));
   const k = it.aba != null ? it.aba : it.tipo === 'folha' && credi != null ? credi : livres.length ? livres[0] : 0;
   prepararAba(k); it.aba = k;
@@ -2877,6 +2881,8 @@ async function gravarCentral() {
   await recarregar(); telaCentral();
   toast(`${ok} arquivo(s) gravado(s)${err ? `, ${err} com erro` : ''}.`, 9000);
 }
+// Bases únicas (10/12/2026): folha ou funcionários publicados em outro módulo (Faltas, Central RH, Descontos, Base Mãe) → relê a nuvem
+if (window.BasesHub) BasesHub.aoAtualizar(m => { if (m && (m.base === 'folha' || m.base === 'ativos') && typeof D !== 'undefined' && D) recarregar().catch(e => console.warn('[Crediário] recarregar:', e)); });
 $('inpCentral').addEventListener('change', e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) receberCentral(fs); });
 (d => { d.addEventListener('dragover', e => { e.preventDefault(); d.classList.add('on'); }); d.addEventListener('dragleave', () => d.classList.remove('on'));
   d.addEventListener('drop', e => { e.preventDefault(); d.classList.remove('on'); const fs = [...e.dataTransfer.files]; if (fs.length) receberCentral(fs); }); })($('dropCentral'));
