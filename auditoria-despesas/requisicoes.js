@@ -102,7 +102,7 @@ function requisicoes() {
     [r.obs, r.obs_atendida].forEach(o => o && o.trim() && !g.obs.includes(o.trim()) && g.obs.push(o.trim()));
     G.set(r.codigo, g);
   }
-  const L = (OSD && OSD.payload && OSD.payload.os) || [], porOS = new Map(L.map(o => [String(o.os), o]));
+  const L = (OSD && OSD.payload && OSD.payload.os) || [], porOS = new Map([...((OSD && OSD.payload && OSD.payload.fechadas) || []), ...L].map(o => [String(o.os), o]));
   const lista = [...G.values()];
   // mesmo produto pedido de novo para a mesma loja em menos de 30 dias
   const ult = {};
