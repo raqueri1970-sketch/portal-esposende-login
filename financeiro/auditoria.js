@@ -29,6 +29,8 @@
     dupAgenteMin: 50,          // R23: valor mínimo (pega reembolso de Uber, vale-transporte, pensão…)
     dupAgenteNota: 45,         // R23: nota de confiança mínima (0–100) para virar ocorrência (abaixo disso é ruído, não duplicidade)
     concMin: 5,                // R25: itens de um título lançados numa loja só (fornecedor que costuma ter 1 por loja)
+    extratoDias: 5,            // R27: pagamento há N dias ou mais sem linha do extrato ligada
+    manualMin: 5000,           // R28: baixa manual (sem retorno do banco) a partir de
   };
 
   // Situação do título: só é dívida em aberto o que ainda vai ser pago. Renegociado (substituído por outro título),
@@ -97,10 +99,19 @@
   const K_JUROS = ['valorJuros', 'juros', 'vlJuros'];
   const K_MULTA = ['valorMulta', 'multa', 'vlMulta'];
   // Para comparar comprovantes (R23): nº da NF/duplicata, forma de pagamento, quem baixou e link do comprovante
-  const K_DOC = ['numeroDocumento', 'documento', 'numeroNota', 'numeroNF', 'notaFiscal', 'nf', 'duplicata', 'numeroDuplicata'];
+  const K_DOC = ['docFiscal', 'numeroDocumento', 'documento', 'numeroNota', 'numeroNF', 'notaFiscal', 'nf', 'duplicata', 'numeroDuplicata'];
   const K_FORMA = ['formaPagamento', 'forma_pagamento', 'meioPagamento'];
   const K_USUARIO = ['usuarioBaixa', 'usuario_baixa', 'baixadoPor'];
   const K_COMPROVANTE = ['comprovante', 'urlComprovante', 'linkComprovante', 'comprovanteUrl'];
+  // API nova do Sallamo (Gestão de API, rotas com x-api-key): identificadores que tiram o "adivinhar" da duplicidade.
+  // Lidos só quando vierem; sem eles o motor funciona como antes.
+  const K_TITID = ['tituloId', 'idTitulo', 'contasPagarId'];
+  const K_PARC = ['numParcela', 'numeroParcela', 'parcela', 'nParcela'];
+  const K_PAGID = ['idPagamento', 'pagamentoId', 'baixaId', 'idBaixa', 'contaPagaId'];
+  const K_EXTRATO = ['ofxTransactionId', 'extratoId', 'idExtrato', 'idLinhaExtrato', 'transacaoBancariaId', 'idTransacao'];
+  const K_CONC = ['statusConciliacao', 'conciliacao', 'situacaoConciliacao', 'conciliado'];
+  const K_CONTA_BANC = ['contaBancaria', 'contaBaixa', 'banco', 'contaPagamento'];
+  const K_ORIGEM = ['origemBaixa', 'origem', 'tipoBaixa'];
 
   // Feriados nacionais (fixos + móveis 2025–2027)
   const FERIADOS = new Set([
@@ -133,10 +144,14 @@
     R22: {nome: 'Duplicata com observação/abatimento', sev: 'media', desc: 'Pagamento com observação, desconto, abatimento, juros ou multa informados no Sallamo. Ler a observação e conferir o documento que justifica a diferença. (Depende da API enviar esses campos.)'},
     R23: {nome: 'Possível duplicidade (Agente)', sev: 'alta', desc: 'Agente de Duplicidade: o mesmo valor exato PAGO mais de uma vez para o mesmo fornecedor/pessoa — em títulos diferentes da MESMA loja repetindo o documento (mesmo vencimento, ou mesma competência na mesma conta, em até 7 dias; na folha, a mesma competência) ou a MESMA parcela (mesmo título + mesmo vencimento) baixada de novo. Parcelas diferentes do mesmo título, itens da mesma baixa, cobrança por loja e pagamento semanal igual NÃO contam. Só vira ocorrência com confiança ≥ 45. Só entram pagamentos: renegociado, cancelado e em aberto não são duplicidade. Cada caso tem nota de confiança 0–100 e os eventos lado a lado. Impacto = o que pode ter saído a mais.'},
     R24: {nome: 'Título a pagar repetido (prevenção)', sev: 'media', desc: 'Ainda NÃO é duplicidade: título em aberto (a vencer/previsto/vencido) que repete outro do mesmo fornecedor e mesmo valor — o mesmo título, o mesmo vencimento ou a mesma competência no mesmo centro. Alta = o outro já foi pago (pagar este é pagar 2×); média = os dois em aberto (cancele um). Renegociado e cancelado não entram.'},
+    R26: {nome: 'Duplicidade comprovada pelo extrato', sev: 'alta', desc: 'A MESMA parcela (mesmo título + nº da parcela), ou a mesma NF + parcela do mesmo fornecedor em títulos diferentes, foi paga em DUAS OU MAIS linhas diferentes do extrato bancário e o total pago passa o valor da parcela. É a prova sem foto: dois débitos diferentes no banco para a mesma dívida. Depende da API nova do Sallamo (nº da parcela, ID do pagamento e linha do extrato).'},
+    R27: {nome: 'Pagamento sem extrato', sev: 'media', desc: 'Pagamento baixado no Sallamo há 5 dias ou mais sem linha do extrato ligada (não conciliado). O dinheiro pode não ter saído, ter saído por outra conta ou a baixa ser só no papel. Alta = baixa manual (não veio do retorno do banco). Depende da API nova do Sallamo.'},
+    R28: {nome: 'Baixa manual de valor alto', sev: 'media', desc: 'Pagamento de valor alto baixado à mão no Sallamo, sem o arquivo de retorno do banco (CNAB) nem a conciliação do extrato. Conferir quem baixou e o comprovante. Depende da API nova do Sallamo (origem da baixa).'},
+    R29: {nome: 'Título sumiu do Sallamo', sev: 'alta', desc: 'Título que aparecia numa consulta anterior ao Sallamo e não aparece mais numa consulta posterior que cobre o mesmo vencimento — foi excluído ou trocado de código. Alta = estava PAGO (o pagamento some da auditoria) ou reaparece com o mesmo valor em OUTRO fornecedor. Previsão (Previsto) sem pagamento trocada por título real não entra. Achado pela comparação das cópias guardadas a cada consulta (fin_sallamo_cache); o Sallamo apaga título excluído e não guarda o histórico.'},
     R25: {nome: 'Centro de custo concentrado (rateio)', sev: 'media', volume: true, desc: 'NÃO é duplicidade. O fornecedor costuma lançar 1 a 2 itens por loja em cada título, mas um título trouxe muitos itens numa loja só (ex.: as maquininhas da rede inteira lançadas em uma loja). O título foi pago uma vez; o problema é o rateio/centro de custo, que distorce o resultado por loja. O valor é o analisado, não perda.'},
   };
   // Regras de duplicidade (o "impacto" delas é dinheiro que pode ter saído em dobro)
-  const REGRAS_DUP = ['R01', 'R23'];
+  const REGRAS_DUP = ['R01', 'R23', 'R26'];
   const PESO = {alta: 10, media: 4, baixa: 1};
 
   // ---------- utilidades ----------
@@ -153,6 +168,9 @@
   const quartil = (a, q) => { const s = [...a].sort((x, y) => x - y); const p = (s.length - 1) * q, b = Math.floor(p); return s[b] + ((s[b + 1] ?? s[b]) - s[b]) * (p - b); };
   const diaSemana = iso => new Date(ms(iso)).getUTCDay();
   const hojeSP = () => new Date().toLocaleDateString('en-CA', {timeZone: 'America/Sao_Paulo'});
+  // API nova: todas as linhas ligadas à MESMA linha do extrato (ou ao mesmo pagamento) = o mesmo dinheiro, não duplicidade
+  const mesmoDinheiro = ts => (ts.every(t => t.extrato) && new Set(ts.map(t => t.extrato)).size === 1) ||
+    (ts.every(t => t.pagamentoId) && new Set(ts.map(t => t.pagamentoId)).size === 1);
   function levenshtein(a, b) {
     if (a === b) return 0; if (!a.length) return b.length; if (!b.length) return a.length;
     let ant = Array.from({length: b.length + 1}, (_, i) => i);
@@ -187,6 +205,8 @@
         conta: String(x.contaContabil || '(sem conta)').trim(), cc: String(x.centroCusto || '(sem centro)').replace(/\s+/g, ' ').trim(),
         obs: pegaTexto(x, K_OBS), desconto: pegaValor(x, K_DESC), abatimento: pegaValor(x, K_ABAT), juros: pegaValor(x, K_JUROS), multa: pegaValor(x, K_MULTA),
         documento: pegaTexto(x, K_DOC), forma: pegaTexto(x, K_FORMA), usuario: pegaTexto(x, K_USUARIO), comprovante: pegaTexto(x, K_COMPROVANTE),
+        tituloId: pegaTexto(x, K_TITID), parcela: pegaTexto(x, K_PARC), pagamentoId: pegaTexto(x, K_PAGID), extrato: pegaTexto(x, K_EXTRATO),
+        conciliacao: pegaTexto(x, K_CONC), contaBanc: pegaTexto(x, K_CONTA_BANC), origem: pegaTexto(x, K_ORIGEM),
       };
     }).map(t => Object.assign(t, {categoria: categoriaDe(t.conta)}));
   }
@@ -210,7 +230,7 @@
     const porFV = agrupar(pagos.filter(t => ehPago(t) && t.valorPago >= cfg.dupMin && t.vencimento), t => [t.fornecedor, t.valorPago.toFixed(2), t.vencimento, t.cc].join('|'));
     for (const [k, g] of porFV) {
       const cods = unicos(g.map(t => t.codigo));
-      if (cods.length < 2) continue;
+      if (cods.length < 2 || mesmoDinheiro(g)) continue;
       const merc = RX_MERCADORIA.test(g[0].conta), compra = RX_COMPRA.test(g[0].conta);
       if (merc && cods.length >= 3) continue;
       if (cods.length >= cfg.dupRecorrente && RX_RECORRENTE.test(g[0].conta)) continue;
@@ -485,6 +505,8 @@
         // igual tem vencimentos diferentes — nenhum dos dois é duplicidade. Pessoa (folha, pensão, reembolso): mesma competência.
         if (ta.codigo !== tb.codigo) return mesmaFolha || (perto && ta.cc === tb.cc &&
           (ta.vencimento && ta.vencimento === tb.vencimento || ta.competencia && ta.competencia === tb.competencia && ta.conta === tb.conta));
+        if (ta.parcela && tb.parcela && ta.parcela !== tb.parcela) return false;   // API nova: parcelas diferentes do mesmo título
+        if (ta.extrato && ta.extrato === tb.extrato) return false;   // mesma linha do extrato = o mesmo dinheiro
         if (ta.vencimento === tb.vencimento) return true;   // mesma parcela baixada em outra data
         return perto && vencsCod.get(ta.codigo).size === 2 && !RX_MERCADORIA.test(ta.conta) && ta.vencimento && tb.vencimento &&
           Math.abs(difDias(tb.vencimento, ta.vencimento)) <= 3;   // fraco: só 2 parcelas iguais coladas (entrada + saldo?)
@@ -495,7 +517,7 @@
       for (const comp of agrupar(ev.map((e, k) => k), raiz).values()) {
         if (comp.length < 2) continue;
         const evs = comp.map(k => ev[k]), linhas = evs.flatMap(e => e.linhas);
-        if (naR01.some(s => linhas.every(x => s.has(x.t.i)))) continue;
+        if (naR01.some(s => linhas.every(x => s.has(x.t.i))) || mesmoDinheiro(linhas.map(x => x.t))) continue;
         const d = avaliarDuplicidade(evs.map(e => e.rep));
         if (d.nota < cfg.dupAgenteNota) continue;
         const ts = linhas.map(x => x.t), cods = unicos(ts.map(t => t.codigo)).sort();
@@ -540,10 +562,69 @@
       }
     }
 
+    // ---------- API nova do Sallamo (só rodam quando os campos vierem) ----------
+    // Um "pagamento" = linhas com o mesmo ID de pagamento (ou a mesma linha do extrato): itens da mesma baixa contam uma vez.
+    const chavePag = t => t.pagamentoId || t.extrato || [t.codigo, t.vencimento, t.pagamento].join('|');
+    const pagosApi = T.filter(t => ehPago(t) && (t.pagamentoId || t.extrato));
+    const baseNova = pagosApi.length > 0;
+
+    // R26 — mesma parcela paga em duas ou mais linhas diferentes do extrato, somando mais que a parcela
+    if (baseNova) {
+      const porParcela = agrupar(pagosApi.filter(t => t.parcela), t => (t.tituloId || t.codigo) + '|' + t.parcela);
+      const porNF = agrupar(pagosApi.filter(t => t.parcela && t.documento), t => (chaveNome(t.fornecedor) || t.fornecedor) + '|' + t.documento + '|' + t.parcela);
+      const vistos26 = new Set();
+      for (const [k, g] of [...porParcela, ...porNF]) {
+        const extratos = unicos(g.map(t => t.extrato).filter(Boolean));
+        if (extratos.length < 2) continue;
+        const pags = [...agrupar(g, chavePag).values()];
+        const pago = r2(pags.reduce((s, p) => s + p.reduce((a, t) => a + t.valorPago, 0), 0));
+        // valor da parcela: soma dos itens de UM pagamento (o maior), não de todos
+        const parcela = Math.max(...pags.map(p => r2(p.reduce((a, t) => a + (t.valorParcela || t.valorPago), 0))));
+        const excesso = r2(pago - parcela);
+        if (excesso <= cfg.tolerancia) continue;
+        const ids = g.map(t => t.i).sort((a, b) => a - b).join(',');
+        if (vistos26.has(ids)) continue; vistos26.add(ids);
+        const x = g[0], cods = unicos(g.map(t => t.codigo));
+        add('R26', k + '|' + extratos.join('-'), {fornecedor: x.fornecedor, conta: unicos(g.map(t => t.conta)).join(' / '), cc: unicos(g.map(t => t.cc)).join(' / '),
+          impacto: excesso, titulos: g.map(t => t.i),
+          detalhe: `${cods.length > 1 ? 'NF ' + x.documento + ' parcela ' + x.parcela + ' em títulos ' + cods.join(', ') : 'Cód. ' + x.codigo + ' parcela ' + x.parcela}: ` +
+            `${pags.length} pagamentos em ${extratos.length} linhas diferentes do extrato (${extratos.join(', ')}) · parcela ${brl(parcela)}, pago ${brl(pago)} · ${brl(excesso)} a mais`});
+      }
+
+      // R27 — pagamento sem extrato · R28 — baixa manual de valor alto
+      const manual = t => !!t.origem && !/cnab|retorno|concilia|ofx|extrato|autom/i.test(t.origem);
+      for (const p of agrupar(T.filter(t => ehPago(t) && t.pagamentoId), t => t.pagamentoId).values()) {
+        const t = p[0], valor = r2(p.reduce((s, x) => s + x.valorPago, 0));
+        const semExtrato = !p.some(x => x.extrato) || p.every(x => x.conciliacao && /pendente|n[aã]o|false/i.test(x.conciliacao));
+        if (semExtrato && valor >= cfg.dupMin && difDias(hoje, t.pagamento) >= cfg.extratoDias)
+          add('R27', t.pagamentoId, {sev: manual(t) ? 'alta' : 'media', fornecedor: t.fornecedor, conta: t.conta, cc: t.cc, impacto: valor, titulos: p.map(x => x.i),
+            detalhe: `Cód. ${t.codigo}${t.parcela ? ' parcela ' + t.parcela : ''}: ${brl(valor)} baixado em ${dBRa(t.pagamento)}${t.contaBanc ? ' (' + t.contaBanc + ')' : ''} sem linha do extrato ligada há ${difDias(hoje, t.pagamento)} dias` +
+              (t.usuario ? ` · baixou: ${t.usuario}` : '') + (t.origem ? ` · origem: ${t.origem}` : '')});
+        if (manual(t) && valor >= cfg.manualMin)
+          add('R28', t.pagamentoId, {fornecedor: t.fornecedor, conta: t.conta, cc: t.cc, impacto: valor, titulos: p.map(x => x.i),
+            detalhe: `Cód. ${t.codigo}: ${brl(valor)} baixado à mão em ${dBRa(t.pagamento)} · origem "${t.origem}"${t.usuario ? ' · usuário ' + t.usuario : ''}${t.extrato ? ' · extrato ' + t.extrato : ' · sem extrato'}`});
+      }
+    }
+
+    // R29 — títulos que sumiram do Sallamo (vêm prontos da comparação das cópias: opcoes.removidos)
+    // Fornecedor "outro" de verdade: 1ª palavra significativa diferente (RR SHOES ... EIRELE = RR SHOES ... EIRELI).
+    const raiz = f => (String(f || '').toUpperCase().normalize('NFD').replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length > 2)[0] || '');
+    for (const x of (cfg.removidos || [])) {
+      const pago = Number(x.valor_pago) || 0, valor = Number(x.valor_parcela) || 0;
+      const outro = x.reapareceu_codigo && raiz(x.reapareceu_fornecedor) !== raiz(x.fornecedor);
+      // Previsão (status Previsto) sem pagamento trocada por título real é rotina: não vira ocorrência.
+      if (!pago && !outro && /previsto/i.test(x.status || '')) continue;
+      const trocou = x.reapareceu_codigo ? ` · o mesmo valor reapareceu no cód. ${x.reapareceu_codigo} (${String(x.reapareceu_fornecedor || '?').trim()})` : '';
+      add('R29', x.codigo + '|' + (x.vencimento || ''), {sev: pago > 0 || outro ? 'alta' : 'media',
+        fornecedor: limpaNome(String(x.fornecedor || '')) || '(SEM FORNECEDOR)', conta: x.conta || '', cc: x.centro_custo || '', impacto: r2(pago || valor), titulos: [],
+        removido: x, detalhe: `Cód. ${x.codigo} (${x.status}, ${brl(valor)}, venc. ${dBRa(x.vencimento)}${pago ? ', PAGO ' + brl(pago) + ' em ' + dBRa(x.data_pagamento) : ''}) ` +
+          `estava no Sallamo em ${dBRa(String(x.visto_por_ultimo || "").slice(0, 10))} e não está mais em ${dBRa(String(x.sumiu_em || "").slice(0, 10))}${trocou}`});
+    }
+
     for (const o of ocorrencias) o.impacto = r2(o.impacto);
     ocorrencias.sort((a, b) => PESO[b.sev] - PESO[a.sev] || b.impacto - a.impacto);
 
-    return {cfg, hoje, titulos: T, ocorrencias, benford, indicadores: indicadores(T, pagos, hoje), riscoFornecedor: risco(ocorrencias, T, 'fornecedor'), riscoCC: riscoCentro(ocorrencias, T)};
+    return {cfg, hoje, baseNova, titulos: T, ocorrencias, benford, indicadores: indicadores(T, pagos, hoje), riscoFornecedor: risco(ocorrencias, T, 'fornecedor'), riscoCC: riscoCentro(ocorrencias, T)};
   }
 
   // ---------- indicadores ----------

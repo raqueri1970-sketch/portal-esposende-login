@@ -6,7 +6,7 @@
 <title>Auditoria Financeira</title>
 <meta name="theme-color" content="#070b16">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="auditoria.js?v=20261021-2"></script>
+<script src="auditoria.js?v=20261211-1"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -173,6 +173,7 @@ function toast(m, ms = 3500) { const t = $('toast'); t.textContent = m; t.style.
 
 // ---------- estado ----------
 let R = null, DADOS = null, ANAL = {}, CFG = {}, ABA = 'painel', NOMES = [], NIDX = new Map();
+let REMOV = {lista: [], erro: ''};  // R29: títulos que sumiram do Sallamo (fin_titulos_removidos)
 const fx = nome => NIDX.get(nome);  // índice do fornecedor para os onclick (nomes podem ter aspas)
 let F = {regra: '', sev: '', sit: '', q: '', cc: '', ord: 'sev', pag: 0, vista: 'fornecedor'};
 let B = {q: '', pag: 0, ord: 'pagamento'};  // aba Busca de títulos
@@ -214,10 +215,12 @@ async function carregar() {
   try {
     const {data: {session}} = await sb.auth.getSession();
     if (!session) return mostrarLogin();
-    const [resp, anal] = await Promise.all([
+    const [resp, anal, remov] = await Promise.all([
       fetch(`${SB_URL}/functions/v1/financeiro-sallamo?dataInicio=${de}&dataFim=${ate}`, {headers: {Authorization: 'Bearer ' + session.access_token, apikey: SB_KEY}}),
       carregarAnalises(),
+      carregarRemovidos(de, ate),
     ]);
+    REMOV = remov;
     const corpo = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(corpo.erro || ('Falha ' + resp.status));
     DADOS = corpo.dados || [];
@@ -231,6 +234,15 @@ async function carregar() {
     $('corpo').innerHTML = `<div class="aviso"><b>Não foi possível carregar.</b> ${esc(e.message || e)}</div>`;
   } finally { $('bAnalisar').disabled = false; }
 }
+// R29 · lista calculada no banco comparando as consultas guardadas (fin_atualizar_removidos, de hora em hora).
+// Falha aqui não derruba a auditoria: o painel avisa e o resto segue.
+async function carregarRemovidos(de, ate) {
+  try {
+    const {data, error} = await sb.rpc('fin_titulos_removidos', {p_de: de, p_ate: ate});
+    if (error) throw error;
+    return {lista: data || [], erro: ''};
+  } catch (e) { return {lista: [], erro: e.message || String(e)}; }
+}
 async function carregarAnalises() {
   const out = {};
   for (let de = 0; ; de += 1000) {
@@ -241,7 +253,7 @@ async function carregarAnalises() {
   }
 }
 function analisar() {
-  R = A.analisar(DADOS, CFG);
+  R = A.analisar(DADOS, {...CFG, removidos: REMOV.lista});
   R.ocorrencias.forEach((o, n) => { o.n = n; o.sit = ANAL[o.id] ? ANAL[o.id].situacao : 'pendente'; });
   NOMES = [...new Set(R.titulos.map(t => t.fornecedor))]; NIDX = new Map(NOMES.map((f, i) => [f, i]));
   mapaOcorrenciasPorTitulo();
@@ -329,22 +341,32 @@ window.dcFotos = async (id, btn) => {
 };
 
 // ---------- PAINEL ----------
+// Cinco regras executivas (uma definição só, usada no painel e no detalhe do card).
+// F01 duplicidade: R26 = prova pelo extrato (API nova). F03 sem comprovação: R27 sem extrato, R28 baixa manual,
+// R29 título que sumiu do Sallamo, R13 conta sensível. R17 (datas incoerentes) é dado incoerente → F04.
+function MACROS() {
+  const base = [
+    {k:'F01', nome:'Pagamento em duplicidade', regras:['R01','R02','R23','R26'], sev:'alta'},
+    {k:'F02', nome:'Pagamento divergente', regras:['R03','R20','R22'], sev:'alta'},
+    {k:'F03', nome:'Pagamento sem comprovação', regras:['R27','R28','R29','R13'], sev:'alta'},
+    {k:'F04', nome:'Dados / status incoerentes', regras:['R04','R05','R17','R18'], sev:'media'},
+  ];
+  const usadas = base.flatMap(m => m.regras);
+  return [...base, {k:'F05', nome:'Anomalia financeira', regras:Object.keys(A.REGRAS).filter(k => !usadas.includes(k)), sev:'media'}];
+}
 function painel() {
   const I = R.indicadores, oc = R.ocorrencias;
   const alta = oc.filter(o => o.sev === 'alta');
-  const risco = oc.filter(o => ['R01', 'R23', 'R03', 'R08'].includes(o.regra) && !(A.REGRAS_DUP.includes(o.regra) && o.sev === 'baixa')).reduce((s, o) => s + o.impacto, 0);
+  const risco = oc.filter(o => (['R01', 'R23', 'R26', 'R03', 'R08'].includes(o.regra) || (o.regra === 'R29' && o.removido && Number(o.removido.valor_pago) > 0)) && !(A.REGRAS_DUP.includes(o.regra) && o.sev === 'baixa')).reduce((s, o) => s + o.impacto, 0);
   const irreg = oc.filter(o => o.sit === 'irregular');
   // Cinco regras executivas. As regras técnicas R01... continuam somente no motor/agentes, por trás da tela.
-  const macroDefs = [
-    {k:'F01', nome:'Pagamento em duplicidade', regras:['R01','R02','R23'], sev:'alta'},
-    {k:'F02', nome:'Pagamento divergente', regras:['R03','R20','R22'], sev:'alta'},
-    {k:'F03', nome:'Pagamento sem comprovação', regras:['R13','R17'], sev:'alta'},
-    {k:'F04', nome:'Dados / status incoerentes', regras:['R04','R05','R18'], sev:'media'},
-    {k:'F05', nome:'Anomalia financeira', regras:Object.keys(A.REGRAS).filter(k => !['R01','R02','R23','R03','R20','R22','R13','R17','R04','R05','R18'].includes(k)), sev:'media'},
-  ];
+  const macroDefs = MACROS();
   const porRegra = macroDefs.map(m => { const g = oc.filter(o => m.regras.includes(o.regra)); return {...m, n:g.length, alta:g.filter(o => o.sev === 'alta').length, v:g.reduce((s,o)=>s+o.impacto,0), pend:g.filter(o => o.sit === 'pendente' || o.sit === 'em_analise').length}; });
   const maxMes = Math.max(...I.porMes.map(m => m.v), 1), maxAg = Math.max(...I.aging.map(a => a.valor), 1);
   $('corpo').innerHTML = `
+  ${R.baseNova ? '' : `<div class="aviso"><b>Base parcial (API antiga do Sallamo).</b> Ela não traz nº da parcela, ID do pagamento nem a linha do extrato:
+    duplicidade aqui é <b>indício</b> para conferir no banco, e "pagamento sem extrato" (R27/R28) só liga com a API nova (Gestão de API).
+    Títulos que sumiram do Sallamo (R29) já são vigiados pela comparação das consultas guardadas${REMOV.erro ? ` — <b>não carregou agora:</b> ${esc(REMOV.erro)}` : ` (${n0(REMOV.lista.length)} no período)`}.</div>`}
   <h2>Visão geral</h2>
   <div class="grid">
     ${kpi('Títulos analisados', n0(I.titulos), `${n0(I.codigos)} documentos · ${n0(I.fornecedores)} fornecedores`, '', `smartCard('titulos')`)}
@@ -352,7 +374,7 @@ function painel() {
     ${kpi('Em aberto', brlK(I.emAberto), `vencido: ${brlK(I.vencido)} (${n0(I.nVencidos)} títulos)`, 'k-warn', `smartCard('aberto')`)}
     ${kpi('Acréscimos em pagamentos atrasados', brl(I.juros), `${I.pctPagoAtraso.toLocaleString('pt-BR')}% pagos em atraso · ${I.prazoMedioAtraso.toLocaleString('pt-BR')} dias em média`, 'k-bad', `smartCard('juros')`)}
     ${kpi('Ocorrências de alta gravidade', n0(alta.length), `${n0(oc.length)} ocorrências no total`, 'k-bad', `smartCard('alta')`)}
-    ${kpi('Dinheiro em risco', brlK(risco), 'duplicidade (R01 + Agente) + pago a maior + fracionamento', 'k-bad', `smartCard('risco')`)}
+    ${kpi('Dinheiro em risco', brlK(risco), 'duplicidade (R01 + Agente + extrato) + pago a maior + fracionamento + pago que sumiu do Sallamo', 'k-bad', `smartCard('risco')`)}
     ${kpi('Confirmadas irregulares', n0(irreg.length), brl(irreg.reduce((s, o) => s + o.impacto, 0)), 'k-pur', `smartCard('irreg')`)}
     ${kpi('Concentração top 10', I.pctTop10.toLocaleString('pt-BR') + '%', `HHI ${n0(I.hhi)} · ${I.hhi > 1500 ? 'concentrado' : 'pulverizado'}`, '', `smartCard('top10')`)}
   </div>
@@ -390,8 +412,7 @@ function tabelaOcSmart(lista) {
   return `<div class="tw" style="margin-top:12px;max-height:520px;overflow:auto"><table><tr><th>Regra</th><th>Fornecedor</th><th>O que foi encontrado</th><th class="num">Valor</th><th>Análise</th></tr>${lista.map(o=>`<tr class="clic" onclick="fechar();abrir(${o.n})"><td><b>${o.regra}</b></td><td>${esc(o.fornecedor)}</td><td class="small">${esc(o.detalhe)}</td><td class="num"><b>${brl(o.impacto)}</b></td><td>${sitChip(o.sit)}</td></tr>`).join('')}<tr class="tot"><td colspan="3">TOTAL · ${n0(lista.length)} ocorrência(s)</td><td class="num">${brl(lista.reduce((s,o)=>s+o.impacto,0))}</td><td></td></tr></table></div>`;
 }
 window.smartMacro = k => {
-  const defs={F01:['Pagamento em duplicidade',['R01','R02','R23']],F02:['Pagamento divergente',['R03','R20','R22']],F03:['Pagamento sem comprovação',['R13','R17']],F04:['Dados / status incoerentes',['R04','R05','R18']]};
-  const d=defs[k]||['Anomalia financeira',Object.keys(A.REGRAS).filter(x=>!['R01','R02','R23','R03','R20','R22','R13','R17','R04','R05','R18'].includes(x))];
+  const m=MACROS().find(x=>x.k===k)||MACROS()[4], d=[m.nome,m.regras];
   const g=R.ocorrencias.filter(o=>d[1].includes(o.regra));
   abrirSmart(d[0],`${n0(g.length)} ocorrência(s). O total abaixo fecha com o impacto mostrado no card.`,tabelaOcSmart(g));
 };
@@ -632,6 +653,18 @@ function explicaBenford(o) {
     <b>O que fazer:</b> confira os pagamentos que começam com ${p.d} (lista abaixo) contra contrato/tabela de preço. Serviço com preço fixo (ex.: mensalidade de alarme por loja) repete o mesmo valor e "quebra" Benford sem haver irregularidade.</div>`;
 }
 
+// R29: o título não existe mais no Sallamo — mostra como ele estava na última consulta guardada.
+function removidoHTML(x) {
+  const d = v => v ? dBRa(String(v).slice(0, 10)) : '—';
+  return `<h2>Como o título estava na última consulta em que apareceu</h2>
+    <div class="tw"><table>
+      <tr><th>Código</th><th>Status</th><th>Vencimento</th><th class="num">Valor</th><th class="num">Pago</th><th>Pago em</th><th>Conta / CC</th></tr>
+      <tr><td>${esc(x.codigo)}</td><td>${esc(x.status || '')}</td><td>${d(x.vencimento)}</td><td class="num">${brl(x.valor_parcela)}</td><td class="num">${brl(x.valor_pago)}</td><td>${d(x.data_pagamento)}</td><td class="small">${esc(x.conta || '')}<br>${esc(x.centro_custo || '')}</td></tr>
+    </table></div>
+    <div class="row" style="margin-top:8px"><span class="small">Visto pela última vez em <b>${d(x.visto_por_ultimo)}</b> · ausente na consulta de <b>${d(x.sumiu_em)}</b>, que cobre o mesmo vencimento.</span></div>
+    ${x.reapareceu_codigo ? `<div class="aviso">Na mesma consulta apareceu o código novo <b>${esc(x.reapareceu_codigo)}</b> (${esc(String(x.reapareceu_fornecedor || '').trim())}) com o <b>mesmo valor</b>. Busque esse código na aba 🔎 Busca de títulos.</div>` : ''}
+    <div class="small mut" style="margin-top:6px">O que conferir: quem excluiu ou trocou o título no Sallamo (o Sallamo não guarda o histórico — peça o log ao suporte), se o pagamento saiu no extrato e para qual favorecido.</div>`;
+}
 window.abrir = async n => {
   const o = R.ocorrencias[n]; if (!o) return; const id = o.id;
   const a = ANAL[id] || {};
@@ -649,7 +682,7 @@ window.abrir = async n => {
     ${o.prev ? `<h2>🛑 Prevenção · ${o.prev.pagos ? 'o outro já foi PAGO — não pague este' : 'lançado 2× em aberto — cancele um'}</h2><div class="row"><span class="chip ${o.prev.pagos ? 'sv-alta' : 'sv-media'}">Evitar pagar ${brl(o.prev.evitavel)}</span></div><h2>Comparativo lado a lado</h2>${comparativo(o.titulos)}<h2>📎 Comprovantes</h2>${fotosComp(o.titulos)}` : ''}
     ${!o.dup && !o.prev && o.regra === 'R02' ? `<h2>📎 Comprovantes / nota</h2>${fotosComp(o.titulos)}` : ''}
     ${o.benford ? (() => { const sub = o.titulos.filter(i => A.primeiroDigito(R.titulos[i].valorPago) === o.benford.pior.d); return `<h2>Pagamentos que começam com ${o.benford.pior.d} (${n0(sub.length)})</h2>${tabTitulos(sub)}`; })() : ''}
-    <h2>Títulos envolvidos (${n0(o.titulos.length)})</h2>${tabTitulos(o.titulos)}
+    ${o.removido ? removidoHTML(o.removido) : `<h2>Títulos envolvidos (${n0(o.titulos.length)})</h2>${tabTitulos(o.titulos)}`}
     <h2>Análise do auditor</h2>
     <div class="sit">${['em_analise', 'justificada', 'irregular', 'corrigida'].map(s => `<button class="btn ${s === 'irregular' ? 'b-bad' : s === 'justificada' ? 'b-ok' : s === 'corrigida' ? 'b-pri' : 'b-warn'} ${a.situacao === s ? 'on' : ''}" onclick="salvar(${n},'${s}')">${SIT[s]}</button>`).join('')}</div>
     <label class="small">Comentário / justificativa / providência</label>
