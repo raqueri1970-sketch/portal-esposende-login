@@ -1,0 +1,243 @@
+// Apontamentos de auditoria — transforma as ocorrências do motor (auditoria.js) em achados no padrão de auditoria:
+// CONDIÇÃO (o que encontramos) · CRITÉRIO (o que deveria ser) · RISCO/EFEITO · RECOMENDAÇÃO · RESPONSÁVEL · PRAZO,
+// com o grau de CERTEZA de cada achado, para nunca acusar com uma prova só:
+//   comprovado = o fato está no próprio dado (pago a maior, título pago que sumiu, vencido, cadastro incompleto)
+//   indicio    = padrão suspeito que precisa de uma 2ª prova (extrato, NF, comprovante) antes de virar irregularidade
+//   controle   = ponto de controle para amostragem; não é erro por si só
+// Também gera o PARECER (Satisfatório / Com ressalvas / Insatisfatório), as LIMITAÇÕES de escopo e a QUALIDADE da base.
+(function (raiz) {
+  'use strict';
+
+  const PESO_SEV = {alta: 3, media: 2, baixa: 1};
+  const PESO_CERT = {comprovado: 3, indicio: 2, controle: 1};
+  const CERTEZA = {
+    comprovado: 'Comprovado no dado',
+    indicio: 'Indício — exige 2ª prova',
+    controle: 'Ponto de controle',
+  };
+  const PRAZO = {alta: '5 dias úteis', media: '30 dias', baixa: 'próximo fechamento'};
+  const aberta = o => !o.sit || o.sit === 'pendente' || o.sit === 'em_analise';
+  const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
+
+
+  // Cruzamentos com as outras bases do Portal (RH, cadastro, desligados, crediário) — calculados no banco
+  // (fin_atualizar_cruzamentos, de hora em hora) e entregues aqui em opt.cruzamentos.
+  const CRUZ = {
+    PAGO_APOS_DESLIGAMENTO: {titulo: 'Pagamentos a ex-funcionários depois do desligamento', sev: 'alta', certeza: 'comprovado', base: 'RH (desligados) × Contas a pagar',
+      criterio: 'Depois da rescisão, o ex-funcionário só recebe verbas rescisórias. Qualquer outro pagamento precisa de contrato, NF/RPA e aprovação.',
+      risco: 'Pagamento sem causa (funcionário fantasma, desvio por favorecido conhecido).',
+      recomendacao: 'Conferir no extrato quem recebeu e qual serviço foi prestado; sem documento, cobrar a devolução e apurar quem aprovou.',
+      responsavel: 'Controladoria + DP'},
+    REMOVIDO_FUNCIONARIO: {titulo: 'Títulos em nome de funcionário excluídos do Sallamo', sev: 'alta', certeza: 'comprovado', base: 'Cadastro × títulos removidos',
+      criterio: 'Título lançado não se exclui sem motivo e aprovação — muito menos em nome de funcionário.',
+      risco: 'Pagamento a pessoa ligada à empresa sem trilha de auditoria.',
+      recomendacao: 'Pedir o log de exclusão ao Sallamos e conferir no extrato.', responsavel: 'Financeiro + Controladoria'},
+    CRED_RESCISAO_NAO_DESCONTADA: {titulo: 'Crediário de funcionário não descontado na rescisão', sev: 'alta', certeza: 'comprovado', base: 'Crediário × Desligados × Folha',
+      criterio: 'No desligamento, todo o saldo do crediário (parcelas do mês da saída em diante) é descontado na rescisão. As baixas mensais seguintes são automáticas no vencimento e NÃO provam cobrança.',
+      risco: 'Perda do valor das compras: o sistema baixa as parcelas sozinho nos meses seguintes e a dívida some sem ter sido paga.',
+      recomendacao: 'Conferir o TRCT de cada caso. Se não descontou, cobrar o ex-funcionário (acordo/boleto) e incluir no checklist do DP "saldo do crediário" antes de fechar a rescisão. Respeitar o limite de compensação na rescisão (CLT art. 477 §5º: até uma remuneração); o excedente se cobra à parte.',
+      responsavel: 'DP + Crediário'},
+    FUNC_CONTA_RISCO: {titulo: 'Funcionários pagos como fornecedores em contas de risco', sev: 'media', certeza: 'indicio', base: 'Cadastro × Contas a pagar',
+      criterio: 'Funcionário não presta serviço como fornecedor sem contrato, NF/RPA e aprovação de alçada superior (conflito de interesse).',
+      risco: 'Conflito de interesse, pagamento por serviço não prestado, retirada sem comprovação.',
+      recomendacao: 'Para cada caso, juntar NF/RPA, contrato e aprovação; verificar se é reembolso legítimo (então reclassificar para a conta de reembolso).',
+      responsavel: 'Controladoria'},
+    SALARIO_FORA_FOLHA: {titulo: 'Salário/benefício pago pelo contas a pagar, fora da folha', sev: 'media', certeza: 'indicio', base: 'Cadastro × Contas a pagar × Folha',
+      criterio: 'Salário, adiantamento, 13º e vales saem pela folha, com encargos e recibo.',
+      risco: 'Pagamento em dobro (folha + financeiro) ou remuneração sem encargos (passivo trabalhista e fiscal).',
+      recomendacao: 'Cruzar cada pagamento com a folha do mês do funcionário; formalizar por que saiu pelo financeiro.',
+      responsavel: 'DP + Financeiro'},
+    CRED_DESC_POS_SAIDA: {titulo: 'Desconto de crediário em folha depois do desligamento', sev: 'media', certeza: 'comprovado', base: 'Crediário × Desligados × Folha',
+      criterio: 'Desligado sem readmissão não tem mais folha.', risco: 'Cadastro errado (desligamento ou readmissão não registrados).',
+      recomendacao: 'Conferir a situação real no DP e corrigir o cadastro.', responsavel: 'DP'},
+    CRED_BAIXA_DUPLA: {titulo: 'Parcela do crediário baixada mais de uma vez', sev: 'media', certeza: 'indicio', base: 'Crediário',
+      criterio: 'Cada parcela é baixada uma vez.', risco: 'Recebimento lançado em duplicidade escondendo parcela não paga.',
+      recomendacao: 'Conferir se foi pagamento parcial; senão, estornar a baixa duplicada.', responsavel: 'Crediário'},
+  };
+
+  // Grupos de achados a partir das regras do motor. A ordem aqui não importa: o resultado é ordenado por gravidade, certeza e valor.
+  const GRUPOS = [
+    {k: 'R29P', titulo: 'Títulos PAGOS excluídos do Sallamo', sev: 'alta', certeza: 'comprovado',
+      filtro: o => o.regra === 'R29' && Number((o.removido || {}).valor_pago) > 0,
+      criterio: 'Título pago é registro definitivo: não se exclui. Erro se corrige por estorno documentado, mantendo a trilha de auditoria (quem, quando, por quê).',
+      risco: 'O pagamento sai da trilha de auditoria. Pode esconder pagamento em duplicidade, desvio ou troca do favorecido — e some dos relatórios gerenciais.',
+      recomendacao: 'Pedir ao Sallamos o log de exclusão de cada código (usuário, data, motivo); conferir no extrato para quem o dinheiro foi; bloquear exclusão de título pago por perfil de usuário.',
+      responsavel: 'Financeiro + suporte Sallamos'},
+    {k: 'R29T', titulo: 'Títulos excluídos ou trocados de fornecedor no Sallamo', sev: 'media', certeza: 'comprovado',
+      filtro: o => o.regra === 'R29' && !(Number((o.removido || {}).valor_pago) > 0),
+      criterio: 'Exclusão de título lançado precisa de motivo e aprovação; troca de fornecedor com o mesmo valor deve ser justificada por documento.',
+      risco: 'Dívida apagada sem rastro ou valor redirecionado para outro favorecido (o mesmo valor reaparece em outro fornecedor).',
+      recomendacao: 'Conferir o motivo de cada exclusão com quem lançou; quando o valor reapareceu em outro fornecedor, exigir a NF do novo favorecido.',
+      responsavel: 'Financeiro'},
+    {k: 'R26', titulo: 'Pagamento em duplicidade comprovado pelo extrato', sev: 'alta', certeza: 'comprovado', regras: ['R26'],
+      criterio: 'Cada parcela é paga uma única vez.',
+      risco: 'Perda financeira direta igual ao valor pago a mais.',
+      recomendacao: 'Cobrar a devolução do fornecedor ou abater no próximo pagamento; apurar a falha (baixa manual, boleto pago duas vezes).',
+      responsavel: 'Financeiro'},
+    {k: 'DUP', titulo: 'Possíveis pagamentos em duplicidade', sev: 'alta', certeza: 'indicio',
+      filtro: o => (o.regra === 'R01' || o.regra === 'R23') && o.sev !== 'baixa',
+      criterio: 'Cada parcela é paga uma única vez.',
+      risco: 'Perda financeira se confirmado. A base atual não traz o nº da parcela nem a linha do extrato — por isso é indício, não prova.',
+      recomendacao: 'Conferir os dois pagamentos no extrato bancário. Duas saídas diferentes = duplicidade confirmada (marcar Irregular e cobrar). Uma saída só = justificar.',
+      responsavel: 'Controladoria'},
+    {k: 'R03', titulo: 'Pagamentos acima do valor da parcela', sev: 'alta', certeza: 'comprovado', regras: ['R03'],
+      criterio: 'O valor pago deve ser igual ao da parcela, salvo juros/multa documentados.',
+      risco: 'Pagamento indevido ou juros/multa evitáveis.',
+      recomendacao: 'Separar o que é juros/multa por atraso (cobrar a causa do atraso) do que é diferença sem explicação (pedir devolução).',
+      responsavel: 'Financeiro'},
+    {k: 'R08', titulo: 'Possível fracionamento de pagamentos', sev: 'alta', certeza: 'indicio', regras: ['R08'],
+      criterio: 'Pagamentos não podem ser divididos para ficar abaixo do limite de aprovação.',
+      risco: 'Burla da alçada de aprovação.',
+      recomendacao: 'Verificar se os títulos são de compras distintas (NFs diferentes); se forem da mesma compra, rever a alçada e quem aprovou.',
+      responsavel: 'Controladoria'},
+    {k: 'R24', titulo: 'Títulos a pagar repetidos (ainda dá para evitar)', sev: 'media', certeza: 'indicio', regras: ['R24'],
+      criterio: 'Uma mesma dívida não pode estar lançada duas vezes em aberto.',
+      risco: 'Pagar duas vezes no vencimento.',
+      recomendacao: 'Segurar o pagamento e cancelar o lançamento repetido antes do vencimento; quando o outro já foi pago, não pagar este.',
+      responsavel: 'Financeiro'},
+    {k: 'R2728', titulo: 'Pagamentos sem conciliação bancária / baixa manual', sev: 'media', certeza: 'comprovado', regras: ['R27', 'R28'],
+      criterio: 'Toda baixa deve estar ligada à linha do extrato (conciliação) e vir preferencialmente do retorno do banco.',
+      risco: 'Pagamento que existe só no papel, ou que saiu por outra conta.',
+      recomendacao: 'Conciliar cada pagamento com o extrato; baixas manuais acima do limite com dupla conferência.',
+      responsavel: 'Financeiro / Tesouraria'},
+    {k: 'R1820', titulo: 'Diferenças na baixa (pago a menor / desconto / observação)', sev: 'media', certeza: 'indicio', regras: ['R20', 'R22'],
+      criterio: 'Desconto ou abatimento precisa de documento (acordo, devolução, NF de devolução).',
+      risco: 'Baixa total com valor menor sem documento pode esconder dívida que volta depois, ou desconto não repassado.',
+      recomendacao: 'Anexar o documento do desconto/abatimento; se não houver, reabrir o saldo.',
+      responsavel: 'Financeiro'},
+    {k: 'R18', titulo: 'Títulos vencidos em aberto', sev: 'media', certeza: 'comprovado', regras: ['R18'],
+      criterio: 'Títulos devem ser pagos ou renegociados até o vencimento.',
+      risco: 'Juros, multa, protesto, corte de fornecimento e passivo escondido.',
+      recomendacao: 'Confirmar se a dívida é real (pode ser lançamento errado ou já paga por fora); pagar, renegociar ou cancelar com documento.',
+      responsavel: 'Financeiro'},
+    {k: 'CAD', titulo: 'Riscos no cadastro de fornecedores', sev: 'media', certeza: 'indicio', regras: ['R11', 'R12', 'R15'],
+      criterio: 'Fornecedor com CNPJ ativo, cadastro único e validado antes do 1º pagamento; pessoa física só em contas próprias.',
+      risco: 'Fornecedor de fachada, pagamento a pessoa ligada a funcionário, cadastro duplicado para burlar controle.',
+      recomendacao: 'Validar CNPJ/CPF, endereço e conta bancária; unificar cadastros duplicados; cruzar CPF com a folha.',
+      responsavel: 'Compras + Controladoria'},
+    {k: 'INC', titulo: 'Lançamentos com status ou datas incoerentes', sev: 'media', certeza: 'comprovado', regras: ['R04', 'R05', 'R17'],
+      criterio: 'Status deve refletir os valores; competência e vencimento coerentes; pagamento antecipado só em conta de adiantamento.',
+      risco: 'Relatórios e DRE errados; pagamento antecipado sem garantia.',
+      recomendacao: 'Corrigir os lançamentos no Sallamo e orientar quem lança.',
+      responsavel: 'Financeiro'},
+    {k: 'R06', titulo: 'Pagamentos registrados em fim de semana / feriado', sev: 'baixa', certeza: 'indicio', regras: ['R06'],
+      criterio: 'Baixas acontecem em dia útil bancário.',
+      risco: 'Data de baixa errada ou lançamento fora do fluxo normal.',
+      recomendacao: 'Conferir a data real no extrato e corrigir.',
+      responsavel: 'Financeiro'},
+    {k: 'R13', titulo: 'Saídas em contas sensíveis', sev: 'media', certeza: 'controle', regras: ['R13'],
+      criterio: 'Retiradas, adiantamentos, partes relacionadas e acordos exigem comprovação individual e aprovação.',
+      risco: 'Saídas de caixa com menor controle documental.',
+      recomendacao: 'Amostrar os maiores valores e exigir o documento e a aprovação de cada um.',
+      responsavel: 'Controladoria'},
+    {k: 'CLS', titulo: 'Classificação contábil e rateio', sev: 'baixa', certeza: 'controle', regras: ['R19', 'R21', 'R25'],
+      criterio: 'Cada despesa na conta e no centro de custo certos.',
+      risco: 'DRE por loja distorcido; despesa escondida em outra conta.',
+      recomendacao: 'Revisar o plano de contas dos fornecedores apontados e o rateio por loja.',
+      responsavel: 'Contabilidade'},
+    {k: 'PAD', titulo: 'Padrões atípicos de valor', sev: 'baixa', certeza: 'controle', regras: ['R09', 'R10', 'R14', 'R16'],
+      criterio: 'Valores coerentes com o histórico do fornecedor.',
+      risco: 'Sinal estatístico de manipulação ou erro de digitação.',
+      recomendacao: 'Amostrar e conferir com NF.',
+      responsavel: 'Controladoria'},
+    {k: 'R02', titulo: 'Itens repetidos dentro do mesmo título', sev: 'baixa', certeza: 'indicio', regras: ['R02'],
+      criterio: 'Cada item da nota lançado uma vez.',
+      risco: 'Item lançado duas vezes infla o título.',
+      recomendacao: 'Conferir os itens com a NF.',
+      responsavel: 'Financeiro'},
+  ];
+
+  // Qualidade da base: erros de cadastro/lançamento que estão no próprio dado (certeza total).
+  function qualidade(T) {
+    const pago = t => t.valorPago > 0 || /^pago$/i.test(t.status || '');
+    const checks = [
+      {k: 'SEMCC', nome: 'Sem centro de custo', f: t => !t.cc || /sem centro/i.test(t.cc)},
+      {k: 'SEMCONTA', nome: 'Sem conta contábil', f: t => !t.conta || /sem conta/i.test(t.conta)},
+      {k: 'SEMFORN', nome: 'Sem fornecedor', f: t => !t.fornecedor || /SEM FORNECEDOR/.test(t.fornecedor)},
+      {k: 'PAGOSEMDATA', nome: 'Pago sem data de pagamento', f: t => pago(t) && !t.pagamento},
+      {k: 'PAGOZERO', nome: 'Status "Pago" com valor pago zero', f: t => /^pago$/i.test(t.status || '') && !(t.valorPago > 0)},
+      {k: 'SEMVENC', nome: 'Sem vencimento', f: t => !t.vencimento},
+      {k: 'SEMCOMP', nome: 'Sem competência', f: t => !t.competencia},
+    ];
+    return checks.map(c => {
+      const idx = []; let v = 0;
+      T.forEach((t, i) => { if (c.f(t)) { idx.push(i); v += Number(t.valorParcela) || 0; } });
+      return {k: c.k, nome: c.nome, n: idx.length, valor: r2(v), pct: T.length ? Math.round(idx.length / T.length * 1000) / 10 : 0, idx};
+    });
+  }
+
+  function gerar(R, opt = {}) {
+    const oc = R.ocorrencias || [], T = R.titulos || [], I = R.indicadores || {};
+    const out = [];
+    for (const g of GRUPOS) {
+      const lista = oc.filter(g.filtro || (o => g.regras.includes(o.regra)));
+      if (!lista.length) continue;
+      const ab = lista.filter(aberta), irr = lista.filter(o => o.sit === 'irregular');
+      const ord = [...lista].sort((a, b) => b.impacto - a.impacto);
+      out.push({...g, filtro: undefined, n: lista.length, valor: r2(lista.reduce((s, o) => s + (o.impacto || 0), 0)), abertos: ab.length,
+        valorAberto: r2(ab.reduce((s, o) => s + (o.impacto || 0), 0)), irregulares: irr.length, valorIrregular: r2(irr.reduce((s, o) => s + o.impacto, 0)),
+        ocorrencias: ord.map(o => o.n), exemplos: ord.slice(0, 5).map(o => ({n: o.n, regra: o.regra, fornecedor: o.fornecedor, detalhe: o.detalhe, impacto: o.impacto, sev: o.sev})),
+        condicao: `${lista.length} caso(s) somando ${brl(lista.reduce((s, o) => s + (o.impacto || 0), 0))}` +
+          (ab.length !== lista.length ? ` — ${ab.length} ainda sem análise` : '') + (irr.length ? ` — ${irr.length} confirmado(s) irregular(es)` : '') + '.'});
+    }
+    // Juros e multa pagos por atraso (fato, vem dos indicadores)
+    if (I.juros > 0) out.push({k: 'JUROS', titulo: 'Juros e multas pagos por atraso', sev: 'media', certeza: 'comprovado', n: 1, valor: r2(I.juros), abertos: 1, valorAberto: r2(I.juros),
+      irregulares: 0, valorIrregular: 0, ocorrencias: [], exemplos: [],
+      condicao: `${brl(I.juros)} pagos acima das parcelas em pagamentos feitos após o vencimento; ${String(I.pctPagoAtraso || 0).replace('.', ',')}% dos pagamentos saem atrasados (${I.prazoMedioAtraso || 0} dias em média).`,
+      criterio: 'Pagar até o vencimento; atraso só com motivo (falta de caixa planejada, divergência com fornecedor).',
+      risco: 'Custo financeiro evitável que vai direto para o resultado.',
+      recomendacao: 'Agenda de pagamentos com antecedência; relatório semanal de vencimentos; cobrar o motivo de cada atraso relevante.',
+      responsavel: 'Financeiro / Tesouraria'});
+    // Cruzamentos com RH / crediário (do banco)
+    const porTipo = {};
+    for (const c of opt.cruzamentos || []) (porTipo[c.tipo] = porTipo[c.tipo] || []).push(c);
+    for (const [tipo, lista] of Object.entries(porTipo)) {
+      const g = CRUZ[tipo]; if (!g) continue;
+      const sev = g.sev;
+      const ord = [...lista].sort((a, b) => Number(b.valor) - Number(a.valor)), v = r2(lista.reduce((s, c) => s + Number(c.valor || 0), 0));
+      out.push({k: 'X-' + tipo, cruzamento: tipo, titulo: g.titulo, sev, certeza: g.certeza, base: g.base, criterio: g.criterio, risco: g.risco, recomendacao: g.recomendacao, responsavel: g.responsavel,
+        n: lista.length, valor: v, abertos: lista.length, valorAberto: v, irregulares: 0, valorIrregular: 0, ocorrencias: [],
+        exemplos: ord.slice(0, 5).map(c => ({regra: 'Cruzamento', fornecedor: c.pessoa, detalhe: c.detalhe, impacto: Number(c.valor), sev: c.sev})),
+        condicao: `${lista.length} caso(s) somando ${brl(v)} (${g.base}).`});
+    }
+    // Qualidade da base
+    const Q = qualidade(T), qRuins = Q.filter(q => q.n);
+    if (qRuins.length) out.push({k: 'QUAL', titulo: 'Lançamentos incompletos no Sallamo (qualidade da base)', sev: qRuins.some(q => ['PAGOSEMDATA', 'PAGOZERO', 'SEMFORN'].includes(q.k)) ? 'media' : 'baixa',
+      certeza: 'comprovado', n: qRuins.reduce((s, q) => s + q.n, 0), valor: r2(qRuins.reduce((s, q) => s + q.valor, 0)), abertos: qRuins.reduce((s, q) => s + q.n, 0), valorAberto: 0,
+      irregulares: 0, valorIrregular: 0, ocorrencias: [], exemplos: [], qualidade: qRuins,
+      condicao: qRuins.map(q => `${q.nome}: ${q.n} (${String(q.pct).replace('.', ',')}%)`).join(' · ') + '.',
+      criterio: 'Todo título com fornecedor, conta contábil, centro de custo, competência e vencimento; todo pagamento com data e valor.',
+      risco: 'Sem esses campos a auditoria não consegue cruzar e os relatórios por loja e por conta ficam errados.',
+      recomendacao: 'Tornar os campos obrigatórios no Sallamo e corrigir os lançamentos listados.',
+      responsavel: 'Financeiro + suporte Sallamos'});
+
+    out.sort((a, b) => PESO_SEV[b.sev] - PESO_SEV[a.sev] || PESO_CERT[b.certeza] - PESO_CERT[a.certeza] || b.valor - a.valor);
+    out.forEach((a, i) => { a.cod = 'AP-' + String(i + 1).padStart(2, '0'); a.prazo = PRAZO[a.sev]; a.certezaNome = CERTEZA[a.certeza]; });
+
+    // Parecer
+    const graveProvado = out.filter(a => a.sev === 'alta' && a.certeza === 'comprovado' && a.abertos > 0);
+    const pendentes = out.filter(a => a.sev !== 'baixa' && a.certeza !== 'controle' && a.abertos > 0);
+    const irregular = out.reduce((s, a) => s + a.valorIrregular, 0);
+    const nivel = graveProvado.length || irregular > 0 ? 'Insatisfatório' : pendentes.length ? 'Satisfatório com ressalvas' : 'Satisfatório';
+    const texto = nivel === 'Insatisfatório'
+      ? `Foram encontradas falhas graves comprovadas no próprio dado (${graveProvado.map(a => a.cod).join(', ') || 'irregularidades confirmadas'}). ` +
+        `O controle do contas a pagar NÃO garante, hoje, que cada pagamento seja único, documentado e rastreável. As recomendações de prazo "5 dias úteis" devem ser tratadas primeiro.`
+      : nivel === 'Satisfatório com ressalvas'
+        ? `Não há falha grave comprovada em aberto, mas existem ${pendentes.length} grupo(s) de indícios e falhas de controle que precisam de verificação documental.`
+        : 'Os cruzamentos não encontraram falhas relevantes em aberto no período.';
+    const limitacoes = [];
+    if (!R.baseNova) limitacoes.push('A API atual do Sallamo não informa nº da parcela, ID do pagamento nem a linha do extrato: duplicidade é tratada como indício até a conferência no extrato. Com a API nova (Gestão de API) a prova passa a ser automática (R26–R28).');
+    limitacoes.push('O Sallamo não guarda histórico de exclusões/alterações: títulos removidos só são vistos a partir das consultas guardadas' + (opt.desde ? ` (desde ${opt.desde})` : '') + '. Quem excluiu depende do log do Sallamos.');
+    if (!opt.cruzamentos) limitacoes.push('Os cruzamentos com RH/folha e crediário de funcionários não foram carregados nesta análise.');
+    else limitacoes.push('Desconto do crediário na rescisão lido do evento "Compra Loja" na folha do mês da saída (o TRCT em si não está carregado no Portal). Funcionário × fornecedor é casado pelo nome completo e só quando o nome pertence a um único CPF (homônimos ficam de fora).');
+    limitacoes.push('Notas fiscais de entrada, devoluções e defeitos ainda não estão integrados: não é possível conferir NF × pagamento nem devoluções não abatidas.');
+    limitacoes.push('Ocorrências com certeza "Indício" não são conclusão: só viram irregularidade com a 2ª prova (extrato, NF ou comprovante) anexada pelo auditor.');
+    return {apontamentos: out, qualidade: Q, parecer: {nivel, texto, graves: graveProvado.map(a => a.cod)}, limitacoes,
+      totais: {n: out.length, valor: r2(out.filter(a => a.certeza !== 'controle').reduce((s, a) => s + a.valor, 0)), valorIrregular: r2(irregular)}};
+  }
+
+  function brl(v) { return Number(v || 0).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'}); }
+
+  const api = {gerar, qualidade, GRUPOS, CERTEZA, CRUZ};
+  if (typeof module === 'object' && module.exports) module.exports = api; else raiz.FinApont = api;
+})(typeof self !== 'undefined' ? self : this);

@@ -992,11 +992,50 @@
     const n = Number(t); return isFinite(n) && t !== '' ? r2(n) : NaN;
   };
   const RX_NUM = '(?:R\\$\\s*)?\\d[\\d.,]*';
+  // Busca em linguagem natural: "pagos acima de 100 mil em novembro", "duplicidade estilo", "sumiu", "vencido alta".
+  const MESES = {jan: 1, janeiro: 1, fev: 2, fevereiro: 2, mar: 3, marco: 3, abr: 4, abril: 4, mai: 5, maio: 5, jun: 6, junho: 6, jul: 7, julho: 7,
+    ago: 8, agosto: 8, set: 9, setembro: 9, out: 10, outubro: 10, nov: 11, novembro: 11, dez: 12, dezembro: 12};
+  const STOP = new Set(['DE', 'DO', 'DA', 'DOS', 'DAS', 'EM', 'NO', 'NA', 'NOS', 'NAS', 'COM', 'PARA', 'POR', 'OS', 'AS', 'O', 'A', 'E', 'QUE', 'TITULOS', 'TITULO', 'PAGAMENTOS', 'PAGAMENTO', 'MOSTRAR', 'MOSTRE', 'BUSCAR', 'TODOS', 'TODAS', 'VALOR', 'VALORES', 'R$']);
+  // Palavra → grupo de regras (pega os títulos/ocorrências dessas regras)
+  const TEMAS = {
+    DUPLICIDADE: ['R01', 'R23', 'R26'], DUPLICADO: ['R01', 'R23', 'R26'], DUPLICADA: ['R01', 'R23', 'R26'], DOBRO: ['R01', 'R23', 'R26'],
+    SUMIU: ['R29'], SUMIDO: ['R29'], SUMIRAM: ['R29'], EXCLUIDO: ['R29'], EXCLUIDOS: ['R29'], REMOVIDO: ['R29'], APAGADO: ['R29'],
+    JUROS: ['R03'], MULTA: ['R03'], 'A MAIOR': ['R03'], FRACIONAMENTO: ['R08'], FRACIONADO: ['R08'], DESCONTO: ['R20', 'R22'], ABATIMENTO: ['R20', 'R22'],
+    'PESSOA FISICA': ['R12'], 'FIM DE SEMANA': ['R06'], FERIADO: ['R06'], ANTECIPADO: ['R05'], ATIPICO: ['R09'], REDONDO: ['R14'], 'FORNECEDOR NOVO': ['R15'],
+    'SEM EXTRATO': ['R27'], 'SEM COMPROVACAO': ['R27', 'R28', 'R29', 'R13'], MANUAL: ['R28'], SENSIVEL: ['R13'], RATEIO: ['R25'], PREVENCAO: ['R24'],
+  };
+  const STATUS = {PAGO: 'pago', PAGOS: 'pago', PAGAS: 'pago', ABERTO: 'aberto', ABERTOS: 'aberto', 'EM ABERTO': 'aberto', VENCIDO: 'vencido', VENCIDOS: 'vencido', ATRASADO: 'vencido',
+    PREVISTO: 'previsto', PREVISTOS: 'previsto', RENEGOCIADO: 'renegociado', CANCELADO: 'cancelado', 'A VENCER': 'avencer'};
+  const SEVS = {ALTA: 'alta', GRAVE: 'alta', GRAVES: 'alta', MEDIA: 'media', BAIXA: 'baixa'};
+  function linguagemNatural(q) {
+    let t = ' ' + semAcento(String(q || '')).replace(/\s+/g, ' ') + ' ';
+    // "1,5 mi", "2 milhoes", "100 mil", "100k" → número
+    t = t.replace(/(\d+(?:[.,]\d+)?)\s*(mi|milhao|milhoes)\b/gi, (_, n) => String(Math.round(Number(n.replace(',', '.')) * 1e6)));
+    t = t.replace(/(\d+(?:[.,]\d+)?)\s*(mil|k)\b/gi, (_, n) => String(Math.round(Number(n.replace(',', '.')) * 1e3)));
+    t = t.replace(/\b(acima|maior|maiores|mais|superior)(es)?( que| de| a)?\s+(?=(R\$\s*)?\d)/gi, '>');
+    t = t.replace(/\b(abaixo|menor|menores|menos|inferior)(es)?( que| de| a)?\s+(?=(R\$\s*)?\d)/gi, '<');
+    t = t.replace(/\bentre\s+((?:R\$\s*)?[\d.,]+)\s+e\s+((?:R\$\s*)?[\d.,]+)/gi, (_, a, b) => `${a.replace(/R\$\s*/i, '')}..${b.replace(/R\$\s*/i, '')}`);
+    // mês por nome: "novembro", "nov/26", "em março de 2026". Abreviação e "marco" só com ano ou com "em/de" antes (pode ser nome de fornecedor).
+    t = t.replace(/(\b(?:em|de|no|mes)\s+)?\b([a-z]{3,9})(?:\/|\s+de\s+|\s+)?(\d{2}|\d{4})?\b/gi, (m0, pre, nome, ano) => {
+      const mes = MESES[nome.toLowerCase()]; if (!mes) return m0;
+      if ((nome.length <= 3 || /^marco$/i.test(nome)) && !ano && !pre) return m0;
+      const a = ano ? (ano.length === 2 ? '20' + ano : ano) : String(new Date().getFullYear());
+      return ` ${String(mes).padStart(2, '0')}/${a} `;  // "em/de" antes some junto
+    });
+    // expressões de duas palavras viram um termo só
+    for (const k of [...Object.keys(TEMAS), ...Object.keys(STATUS)].filter(k => k.includes(' '))) t = t.replace(new RegExp('\\b' + k.replace(' ', '\\s+') + '\\b', 'gi'), k.replace(' ', '_'));
+    return t.trim();
+  }
   function interpretarBusca(q) {
     const termos = [];
-    const pedacos = String(q || '').match(/"[^"]+"|R\$\s*[\d.,]+|\S+/gi) || [];
+    const pedacos = linguagemNatural(q).match(/"[^"]+"|R\$\s*[\d.,]+|\S+/gi) || [];
     for (let p of pedacos) {
       let m;
+      const P = p.toUpperCase().replace(/_/g, ' ');
+      if (!/^"/.test(p) && TEMAS[P]) { termos.push({tipo: 'regras', v: TEMAS[P], rotulo: `${P.toLowerCase()} (${TEMAS[P].join(', ')})`}); continue; }
+      if (!/^"/.test(p) && STATUS[P]) { termos.push({tipo: 'status', v: STATUS[P], rotulo: `situação: ${STATUS[P] === 'avencer' ? 'a vencer' : STATUS[P]}`}); continue; }
+      if (!/^"/.test(p) && SEVS[P]) { termos.push({tipo: 'sev', v: SEVS[P], rotulo: `gravidade ${SEVS[P]}`}); continue; }
+      if (!/^"/.test(p) && STOP.has(P)) continue;
       if (/^"/.test(p)) { const t = semAcento(p.slice(1, -1)).toUpperCase().trim(); if (t) termos.push({tipo: 'texto', v: t, rotulo: `texto "${t}"`}); continue; }
       if ((m = p.match(/^R(\d{2})$/i)) && REGRAS['R' + m[1]]) { termos.push({tipo: 'regra', v: 'R' + m[1], rotulo: `regra R${m[1]}`}); continue; }
       if ((m = p.match(new RegExp(`^(>=|<=|>|<)(${RX_NUM})$`, 'i'))) && isFinite(numBR(m[2]))) { termos.push({tipo: 'faixa', op: m[1], v: numBR(m[2]), rotulo: `valor ${m[1]} ${brl(numBR(m[2]))}`}); continue; }
@@ -1034,13 +1073,24 @@
       case 'data': return datasDe(t).includes(x.v);
       case 'mes': return datasDe(t).some(d => d.startsWith(x.v));
       case 'diames': return datasDe(t).some(d => d.endsWith(x.v));
-      case 'regra': return x.regras ? x.regras.has(t.i) : true;
+      case 'regra': case 'regras': case 'sev': return x.regras ? x.regras.has(t.i) : true;
+      case 'status': {
+        const st = semAcento(t.status || '').toUpperCase(), hoje = new Date().toISOString().slice(0, 10);
+        if (x.v === 'pago') return ehPago(t);
+        if (x.v === 'aberto') return emAberto(t);
+        if (x.v === 'vencido') return emAberto(t) && !!t.vencimento && t.vencimento < hoje;
+        if (x.v === 'avencer') return emAberto(t) && !!t.vencimento && t.vencimento >= hoje;
+        return st.includes(x.v.toUpperCase());
+      }
     }
     return false;
   }
   // Uma ocorrência casa com um termo? (regra, impacto, texto da ocorrência ou algum título dela)
   function casaOcorrencia(o, x, T) {
     if (x.tipo === 'regra') return o.regra === x.v;
+    if (x.tipo === 'regras') return x.v.includes(o.regra);
+    if (x.tipo === 'sev') return o.sev === x.v;
+    if (x.tipo === 'status' && o.removido) return x.v === 'pago' ? Number(o.removido.valor_pago) > 0 : semAcento(o.removido.status || '').toUpperCase().includes(x.v.toUpperCase());
     if (x.tipo === 'texto' && semAcento([o.fornecedor, o.detalhe, o.conta, o.cc, o.nome].join(' ')).toUpperCase().includes(x.v)) return true;
     if ((x.tipo === 'valor' && igual(o.impacto, x.v)) || (x.tipo === 'codigo' && igual(o.impacto, x.n)) || (x.tipo === 'faixa' && naFaixa(o.impacto, x))) return true;
     return o.titulos.some(i => casaTitulo(T[i], x));
@@ -1049,7 +1099,10 @@
   // Na busca de títulos, um termo de regra (R01…) pega os títulos que estão em alguma ocorrência daquela regra
   function filtrarTitulos(T, termos, ocorrencias) {
     if (!termos.length) return T;
-    for (const x of termos) if (x.tipo === 'regra' && ocorrencias) { x.regras = new Set(); for (const o of ocorrencias) if (o.regra === x.v) o.titulos.forEach(i => x.regras.add(i)); }
+    for (const x of termos) if (['regra', 'regras', 'sev'].includes(x.tipo) && ocorrencias) {
+      x.regras = new Set();
+      for (const o of ocorrencias) if (x.tipo === 'regra' ? o.regra === x.v : x.tipo === 'regras' ? x.v.includes(o.regra) : o.sev === x.v) o.titulos.forEach(i => x.regras.add(i));
+    }
     return T.filter(t => termos.every(x => casaTitulo(t, x)));
   }
 
