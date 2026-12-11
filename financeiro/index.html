@@ -6,7 +6,8 @@
 <title>Auditoria Financeira</title>
 <meta name="theme-color" content="#070b16">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="auditoria.js?v=20261211-1"></script>
+<script src="auditoria.js?v=20261211-2"></script>
+<script src="apontamentos.js?v=20261211-2"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -125,6 +126,7 @@ table.cmp td.k{color:var(--mut);font-weight:600;white-space:nowrap}
     <div><h1>💰 Auditoria Financeira · Contas a Pagar</h1>
       <div class="sub">Cruzamento automático do Sallamo · <span id="info">escolha o período e clique em Analisar</span></div></div>
     <div class="row">
+      <input type="search" id="gBusca" placeholder="🔎 Busca inteligente (Ctrl+K)…" title="Busca em linguagem natural: &quot;pagos acima de 100 mil em novembro&quot;, &quot;duplicidade moura&quot;, &quot;sumiu do sallamo&quot;, &quot;16097&quot;" style="min-width:240px" onkeydown="if(event.key==='Enter')buscaGlobal(this.value)">
       <button class="btn" onclick="exportar()" id="bExp" disabled>⬇ Excel</button>
       <button class="btn" onclick="abrirRelatorio()" id="bRel" disabled>🖨 Relatórios PDF</button>
       <a class="btn b-warn" href="revisao.html" title="Abrir casos financeiros que precisam de conferência">📥 Caixa de Revisão</a>
@@ -173,7 +175,8 @@ function toast(m, ms = 3500) { const t = $('toast'); t.textContent = m; t.style.
 
 // ---------- estado ----------
 let R = null, DADOS = null, ANAL = {}, CFG = {}, ABA = 'painel', NOMES = [], NIDX = new Map();
-let REMOV = {lista: [], erro: ''};  // R29: títulos que sumiram do Sallamo (fin_titulos_removidos)
+let REMOV = {lista: [], erro: ''};
+let CRZ = {lista: null, erro: ''}, APT = null;  // cruzamentos RH/crediário (fin_cruzamentos) e apontamentos (apontamentos.js)  // R29: títulos que sumiram do Sallamo (fin_titulos_removidos)
 const fx = nome => NIDX.get(nome);  // índice do fornecedor para os onclick (nomes podem ter aspas)
 let F = {regra: '', sev: '', sit: '', q: '', cc: '', ord: 'sev', pag: 0, vista: 'fornecedor'};
 let B = {q: '', pag: 0, ord: 'pagamento'};  // aba Busca de títulos
@@ -215,12 +218,13 @@ async function carregar() {
   try {
     const {data: {session}} = await sb.auth.getSession();
     if (!session) return mostrarLogin();
-    const [resp, anal, remov] = await Promise.all([
+    const [resp, anal, remov, cruz] = await Promise.all([
       fetch(`${SB_URL}/functions/v1/financeiro-sallamo?dataInicio=${de}&dataFim=${ate}`, {headers: {Authorization: 'Bearer ' + session.access_token, apikey: SB_KEY}}),
       carregarAnalises(),
       carregarRemovidos(de, ate),
+      carregarCruzamentos(),
     ]);
-    REMOV = remov;
+    REMOV = remov; CRZ = cruz;
     const corpo = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(corpo.erro || ('Falha ' + resp.status));
     DADOS = corpo.dados || [];
@@ -257,6 +261,7 @@ function analisar() {
   R.ocorrencias.forEach((o, n) => { o.n = n; o.sit = ANAL[o.id] ? ANAL[o.id].situacao : 'pendente'; });
   NOMES = [...new Set(R.titulos.map(t => t.fornecedor))]; NIDX = new Map(NOMES.map((f, i) => [f, i]));
   mapaOcorrenciasPorTitulo();
+  gerarApontamentos();
   F.pag = 0;
   render();
 }
@@ -265,9 +270,9 @@ function analisar() {
 function render() {
   const pend = R.ocorrencias.filter(o => o.sit === 'pendente' || o.sit === 'em_analise').length;
   const dup = R.ocorrencias.filter(o => o.dup && (o.sit === 'pendente' || o.sit === 'em_analise') && o.sev !== 'baixa').length;
-  const abas = [['painel', 'Painel'], ['duplicidade', '🕵️ Agente de Duplicidade', dup], ['comprovantes', '🧾 Duplicidade nos comprovantes', DC ? DC.filter(c => c.nivel === 'PAGO_A_MAIS' && c.situacao === 'a conferir no extrato').length : null], ['ocorrencias', 'Caixa de divergências', pend], ['fornecedores', 'Risco por fornecedor', R.riscoFornecedor.length], ['despesas', '💸 Despesas'], ['descontos', '🏷 Descontos e observações', R.ocorrencias.filter(o => o.regra === 'R20' || o.regra === 'R22').length], ['centros', 'Centros de custo'], ['busca', '🔎 Busca de títulos']];
+  const abas = [['painel', 'Painel'], ['apontamentos', '📋 Apontamentos', APT.apontamentos.filter(a => a.sev === 'alta').length], ['cruzamentos', '🔗 Cruzamentos RH/Crediário', CRZ.lista ? CRZ.lista.length : null], ['duplicidade', '🕵️ Agente de Duplicidade', dup], ['comprovantes', '🧾 Duplicidade nos comprovantes', DC ? DC.filter(c => c.nivel === 'PAGO_A_MAIS' && c.situacao === 'a conferir no extrato').length : null], ['ocorrencias', 'Caixa de divergências', pend], ['fornecedores', 'Risco por fornecedor', R.riscoFornecedor.length], ['despesas', '💸 Despesas'], ['descontos', '🏷 Descontos e observações', R.ocorrencias.filter(o => o.regra === 'R20' || o.regra === 'R22').length], ['centros', 'Centros de custo'], ['busca', '🔎 Busca de títulos']];
   $('tabs').innerHTML = abas.map(([k, t, c]) => `<button class="${ABA === k ? 'on' : ''}" onclick="aba('${k}')">${t}${c != null ? `<span class="cnt">${n0(c)}</span>` : ''}</button>`).join('');
-  ({painel, duplicidade: duplicidadeAba, comprovantes: comprovantesAba, ocorrencias, fornecedores, despesas: despesasAba, descontos: descontosAba, centros, busca, regras})[ABA]();
+  ({painel, apontamentos: apontamentosAba, cruzamentos: cruzamentosAba, duplicidade: duplicidadeAba, comprovantes: comprovantesAba, ocorrencias, fornecedores, despesas: despesasAba, descontos: descontosAba, centros, busca, regras})[ABA]();
   hidratarFotos();
 }
 window.aba = k => { ABA = k; render(); window.scrollTo(0, 0); };
@@ -363,7 +368,7 @@ function painel() {
   const macroDefs = MACROS();
   const porRegra = macroDefs.map(m => { const g = oc.filter(o => m.regras.includes(o.regra)); return {...m, n:g.length, alta:g.filter(o => o.sev === 'alta').length, v:g.reduce((s,o)=>s+o.impacto,0), pend:g.filter(o => o.sit === 'pendente' || o.sit === 'em_analise').length}; });
   const maxMes = Math.max(...I.porMes.map(m => m.v), 1), maxAg = Math.max(...I.aging.map(a => a.valor), 1);
-  $('corpo').innerHTML = `
+  $('corpo').innerHTML = `${parecerHTML(true)}
   ${R.baseNova ? '' : `<div class="aviso"><b>Base parcial (API antiga do Sallamo).</b> Ela não traz nº da parcela, ID do pagamento nem a linha do extrato:
     duplicidade aqui é <b>indício</b> para conferir no banco, e "pagamento sem extrato" (R27/R28) só liga com a API nova (Gestão de API).
     Títulos que sumiram do Sallamo (R29) já são vigiados pela comparação das consultas guardadas${REMOV.erro ? ` — <b>não carregou agora:</b> ${esc(REMOV.erro)}` : ` (${n0(REMOV.lista.length)} no período)`}.</div>`}
@@ -1024,7 +1029,7 @@ function regras() {
 window.aplicarParams = () => { document.querySelectorAll('[data-p]').forEach(i => { const v = Number(i.value); if (isFinite(v)) CFG[i.dataset.p] = v; }); analisar(); toast('Reanalisado.'); };
 
 // ---------- BUSCA (vários formatos) ----------
-const AJUDA_BUSCA = 'Formatos: <code>liber</code> <code>"texto exato"</code> <code>16097</code> (código) <code>R$ 16.381,30</code> <code>16381,30</code> (valor) <code>&gt;10000</code> <code>&lt;=500</code> <code>1000-5000</code> (faixa) <code>15/06/2026</code> <code>15/06</code> (data) <code>06/2026</code> (mês) <code>R03</code> (regra). Vários termos = todos precisam casar.';
+const AJUDA_BUSCA = 'Formatos: <code>liber</code> <code>"texto exato"</code> <code>16097</code> (código) <code>R$ 16.381,30</code> <code>16381,30</code> (valor) <code>&gt;10000</code> <code>&lt;=500</code> <code>1000-5000</code> (faixa) <code>15/06/2026</code> <code>15/06</code> (data) <code>06/2026</code> (mês) <code>R03</code> (regra). Vários termos = todos precisam casar.<br>Também em português: <code>pagos acima de 100 mil em novembro de 2026</code> <code>vencidos entre 1 mil e 5 mil</code> <code>duplicidade moura</code> <code>sumiu do sallamo</code> <code>juros</code> <code>pessoa física</code> <code>alta gravidade</code> <code>em aberto retirada</code>.';
 function campoBusca(alvo, valor) {
   const termos = A.interpretarBusca(valor);
   return `<div class="filtros" style="margin-top:0;flex-direction:column;align-items:stretch">
@@ -1061,8 +1066,180 @@ function busca() {
     ${idx.length ? `${pags > 1 ? `<tr class="tot"><td colspan="6">Subtotal da página (${n0(pg.length)})</td><td class="num">${brl(tp.parcela)}</td><td class="num">${brl(tp.pago)}</td><td class="num">${brl(tp.saldo)}</td><td colspan="3"></td></tr>` : ''}
     <tr class="tot"><td colspan="6">TOTAL GERAL (${n0(idx.length)} títulos)</td><td class="num">${brl(tt.parcela)}</td><td class="num">${brl(tt.pago)}</td><td class="num">${brl(tt.saldo)}</td><td colspan="3"></td></tr>` : ''}
   </table></div>
-  ${pags > 1 ? `<div class="pag"><button class="btn" ${B.pag ? '' : 'disabled'} onclick="B.pag--;render()">‹ Anterior</button><span class="small mut">página ${B.pag + 1} de ${pags}</span><button class="btn" ${B.pag < pags - 1 ? '' : 'disabled'} onclick="B.pag++;render()">Próxima ›</button></div>` : ''}`}`;
+  ${pags > 1 ? `<div class="pag"><button class="btn" ${B.pag ? '' : 'disabled'} onclick="B.pag--;render()">‹ Anterior</button><span class="small mut">página ${B.pag + 1} de ${pags}</span><button class="btn" ${B.pag < pags - 1 ? '' : 'disabled'} onclick="B.pag++;render()">Próxima ›</button></div>` : ''}${buscaExtras()}`}`;
 }
+// A busca também mostra as ocorrências (inclui títulos que sumiram do Sallamo, que não estão mais na lista de títulos)
+// e os cruzamentos RH/crediário que casam com o texto.
+function buscaExtras() {
+  const ocs = A.filtrarOcorrencias(R.ocorrencias, A.interpretarBusca(B.q), R.titulos).sort((a, b) => A.PESO[b.sev] - A.PESO[a.sev] || b.impacto - a.impacto);
+  const ws = semAc(B.q).split(/\s+/).filter(w => w.length > 2 && !/^[\d.,<>=$R-]+$/.test(w));
+  const cz = ws.length && CRZ.lista ? CRZ.lista.filter(c => ws.every(w => semAc(`${c.pessoa} ${c.cpf} ${c.detalhe} ${(AP.CRUZ[c.tipo] || {}).titulo}`).includes(w))) : [];
+  return `${ocs.length ? `<h2>Ocorrências que casam com a busca (${n0(ocs.length)})</h2>${tabelaOcSmart(ocs.slice(0, 200))}${ocs.length > 200 ? `<div class="small mut">Mostrando as 200 mais graves de ${n0(ocs.length)}.</div>` : ''}` : ''}
+    ${cz.length ? `<h2>Cruzamentos RH / crediário (${n0(cz.length)})</h2><div class="tw"><table><tr><th>Cruzamento</th><th>Pessoa</th><th>O que foi encontrado</th><th class="num">Valor</th></tr>
+      ${cz.map(c => `<tr class="clic" onclick="verCruzamento(${c.id})"><td class="small">${esc((AP.CRUZ[c.tipo] || {}).titulo)}</td><td><b>${esc(c.pessoa)}</b></td><td class="small">${esc(c.detalhe)}</td><td class="num b">${brl(c.valor)}</td></tr>`).join('')}</table></div>` : ''}`;
+}
+
+// ---------- 📋 APONTAMENTOS DE AUDITORIA (apontamentos.js) ----------
+// Achados no padrão de auditoria (condição · critério · risco · recomendação · responsável · prazo), com grau de certeza
+// e parecer. Inclui os cruzamentos com RH/folha e crediário (fin_cruzamentos, calculados no banco).
+const AP = window.FinApont;
+const CERT_COR = {comprovado: 'st-irregular', indicio: 'st-em_analise', controle: 'st-pendente'};
+const certChip = c => `<span class="chip ${CERT_COR[c] || ''}">${esc(AP.CERTEZA[c] || c)}</span>`;
+const PARECER_COR = {'Insatisfatório': 'var(--bad)', 'Satisfatório com ressalvas': 'var(--warn)', 'Satisfatório': 'var(--ok)'};
+const brTxt = s => String(s ?? '');
+let AP_FILTRO = '';
+async function carregarCruzamentos() {
+  try {
+    const {data, error} = await sb.rpc('fin_cruzamentos_lista');
+    if (error) throw error;
+    return {lista: data || [], erro: ''};
+  } catch (e) { return {lista: null, erro: e.message || String(e)}; }
+}
+function gerarApontamentos() {
+  APT = AP.gerar(R, {desde: '21/10/2026', cruzamentos: CRZ.lista || undefined});
+}
+function parecerHTML(compacto) {
+  const p = APT.parecer, cor = PARECER_COR[p.nivel];
+  return `<div class="card" style="border-left:5px solid ${cor};margin-top:14px">
+    <div class="row" style="justify-content:space-between"><div><div class="small mut b">PARECER DA AUDITORIA</div>
+      <div style="font-size:21px;font-weight:800;color:${cor}">${esc(p.nivel)}</div></div>
+      <div class="row"><button class="btn" onclick="aba('apontamentos')">📋 Ver ${n0(APT.apontamentos.length)} apontamentos</button><button class="btn b-pri" onclick="relatorioAuditoria()">🖨 Relatório de Auditoria (PDF)</button></div></div>
+    <div class="small" style="margin-top:8px">${esc(p.texto)}</div>
+    ${compacto ? `<div class="tw" style="margin-top:10px"><table><tr><th>Cód.</th><th>Apontamento</th><th>Gravidade</th><th>Certeza</th><th class="num">Casos</th><th class="num">Valor</th><th>Prazo</th></tr>
+      ${APT.apontamentos.filter(a => a.sev === 'alta').slice(0, 8).map(a => `<tr class="clic" onclick="verApontamento('${a.cod}')"><td class="b">${a.cod}</td><td>${esc(a.titulo)}</td><td>${sevChip(a.sev)}</td><td>${certChip(a.certeza)}</td><td class="num">${n0(a.n)}</td><td class="num">${brl(a.valor)}</td><td class="small">${a.prazo}</td></tr>`).join('') || '<tr><td colspan="7" class="mut">Nenhum apontamento de alta gravidade.</td></tr>'}
+    </table></div>` : ''}
+  </div>`;
+}
+function apontamentosAba() {
+  const L = APT.apontamentos.filter(a => !AP_FILTRO || a.sev === AP_FILTRO || a.certeza === AP_FILTRO || (AP_FILTRO === 'cruz' && a.cruzamento));
+  const n = f => APT.apontamentos.filter(f).length;
+  $('corpo').innerHTML = `${parecerHTML(false)}
+  <h2>Apontamentos · do mais grave ao menos grave</h2>
+  <div class="explica"><b>Como ler.</b> <b>Comprovado no dado</b> = o fato está no próprio registro (não depende de interpretação). <b>Indício</b> = padrão suspeito: só vira irregularidade com uma 2ª prova (extrato, NF, comprovante, TRCT). <b>Ponto de controle</b> = amostragem, não é erro por si só. Nenhum caso é acusação antes da análise.</div>
+  <div class="row" style="margin:12px 0">${[['', `Todos (${APT.apontamentos.length})`], ['alta', `Alta (${n(a => a.sev === 'alta')})`], ['comprovado', `Comprovados (${n(a => a.certeza === 'comprovado')})`], ['indicio', `Indícios (${n(a => a.certeza === 'indicio')})`], ['cruz', `Cruzamentos RH/Crediário (${n(a => a.cruzamento)})`]]
+    .map(([k, t]) => `<button class="btn ${AP_FILTRO === k ? 'on' : ''}" onclick="AP_FILTRO='${k}';render()">${t}</button>`).join('')}
+    <span style="flex:1"></span><button class="btn" onclick="relatorioAuditoria()">🖨 PDF</button><button class="btn" onclick="excelPlano()">⬇ Plano de ação (Excel)</button></div>
+  ${L.map(a => `<div class="card dcard c-${a.sev}" style="margin-bottom:10px">
+    <div class="row" style="justify-content:space-between"><div><b style="font-size:15px">${a.cod} · ${esc(a.titulo)}</b>
+      <div class="row" style="margin-top:5px">${sevChip(a.sev)} ${certChip(a.certeza)} ${a.base ? `<span class="chip ok-chip">${esc(a.base)}</span>` : ''}</div></div>
+      <div class="num"><div style="font-size:19px;font-weight:800">${brl(a.valor)}</div><div class="small mut">${n0(a.n)} caso(s)${a.abertos !== a.n ? ` · ${n0(a.abertos)} sem análise` : ''}</div></div></div>
+    <div class="tw" style="margin-top:10px"><table>
+      <tr><td class="b" style="width:150px">Condição (o que encontramos)</td><td>${esc(a.condicao)}</td></tr>
+      <tr><td class="b">Critério (o que deveria ser)</td><td>${esc(a.criterio)}</td></tr>
+      <tr><td class="b">Risco / efeito</td><td>${esc(a.risco)}</td></tr>
+      <tr><td class="b">Recomendação</td><td>${esc(a.recomendacao)}</td></tr>
+      <tr><td class="b">Responsável · prazo</td><td>${esc(a.responsavel)} · <b>${a.prazo}</b></td></tr></table></div>
+    ${(a.qualidade || []).length ? `<div class="small" style="margin-top:6px">${a.qualidade.map(q => `${esc(q.nome)}: <b>${n0(q.n)}</b>`).join(' · ')}</div>` : ''}
+    ${a.exemplos.length ? `<div class="small mut" style="margin-top:8px">Maiores casos:</div><ul class="sin">${a.exemplos.map(e => `<li>${e.n != null ? `<a class="rl" onclick="abrir(${e.n})">` : ''}<b>${esc(e.fornecedor)}</b> — ${esc(brTxt(e.detalhe))} <b>${brl(e.impacto)}</b>${e.n != null ? '</a>' : ''}</li>`).join('')}</ul>` : ''}
+    <div class="row" style="margin-top:8px">${a.ocorrencias.length ? `<button class="btn" onclick="verApontamento('${a.cod}')">Ver os ${n0(a.ocorrencias.length)} casos ›</button>` : ''}${a.cruzamento ? `<button class="btn" onclick="CZ.tipo='${a.cruzamento}';aba('cruzamentos')">Ver os casos ›</button>` : ''}</div>
+  </div>`).join('') || '<div class="card">Nenhum apontamento neste filtro.</div>'}
+  <h2>Limitações de escopo</h2><div class="card"><ul class="sin">${APT.limitacoes.map(l => `<li>• ${esc(l)}</li>`).join('')}</ul></div>`;
+}
+window.verApontamento = cod => {
+  const a = APT.apontamentos.find(x => x.cod === cod); if (!a) return;
+  if (a.cruzamento) { CZ.tipo = a.cruzamento; return aba('cruzamentos'); }
+  const g = a.ocorrencias.map(n => R.ocorrencias[n]);
+  abrirSmart(`${a.cod} · ${a.titulo}`, `${esc(a.condicao)} Recomendação: ${esc(a.recomendacao)}`, g.length ? tabelaOcSmart(g) : '');
+};
+
+// ---------- 🔗 CRUZAMENTOS COM RH / FOLHA / CREDIÁRIO ----------
+let CZ = {tipo: '', q: ''};
+function cruzFiltrados() {
+  const ws = semAc(CZ.q).split(/\s+/).filter(w => w.length > 1);
+  return (CRZ.lista || []).filter(c => (!CZ.tipo || c.tipo === CZ.tipo) && (!ws.length || ws.every(w => semAc(`${c.pessoa} ${c.cpf} ${c.detalhe} ${c.situacao} ${(AP.CRUZ[c.tipo] || {}).titulo}`).includes(w))));
+}
+const semAc = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
+function cruzamentosAba() {
+  if (!CRZ.lista) { $('corpo').innerHTML = `<div class="aviso"><b>Os cruzamentos com RH/crediário não carregaram.</b> ${esc(CRZ.erro)}</div>`; return; }
+  const L = cruzFiltrados(), tot = L.reduce((s, c) => s + Number(c.valor), 0);
+  const tipos = Object.keys(AP.CRUZ).map(k => ({k, g: AP.CRUZ[k], l: CRZ.lista.filter(c => c.tipo === k)}));
+  $('corpo').innerHTML = `<h2>Cruzamentos com as bases do Portal · RH, folha, desligados, crediário</h2>
+  <div class="explica"><b>O que é cruzado.</b> Fornecedores e pagamentos do Sallamo × cadastro de funcionários e desligados (nome completo, só quando o nome pertence a um único CPF — homônimos ficam de fora) e, no crediário, por <b>CPF</b> (certeza total).
+   <b>Crediário:</b> no desligamento todo o saldo tem de ser descontado na rescisão. As baixas que aparecem nos meses seguintes são <b>automáticas no vencimento</b> e não provam cobrança — a prova usada é o desconto "Compra Loja" na folha/rescisão do mês da saída. Recalculado de hora em hora.</div>
+  <div class="grid" style="margin-top:12px">${tipos.map(t => `<div class="card kpi ${CZ.tipo === t.k ? 'k-pur' : t.l.length ? (t.g.sev === 'alta' ? 'k-bad' : 'k-warn') : 'k-ok'}" onclick="CZ.tipo=CZ.tipo==='${t.k}'?'':'${t.k}';render()">
+    <div class="l">${esc(t.g.titulo)}</div><div class="v">${n0(t.l.length)}</div><div class="n">${brl(t.l.reduce((s, c) => s + Number(c.valor), 0))} · ${esc(AP.CERTEZA[t.g.certeza])}</div></div>`).join('')}</div>
+  <div class="filtros"><input type="search" id="busca-CZ" placeholder="Filtrar por nome, CPF, conta, situação…" value="${esc(CZ.q)}" oninput="CZ.q=this.value;buscaDigitada('CZ')">
+    ${CZ.tipo ? `<button class="btn" onclick="CZ.tipo='';render()">✕ ${esc(AP.CRUZ[CZ.tipo].titulo)}</button>` : ''}
+    <button class="btn" onclick="relatorioCruzamentos()">🖨 PDF</button><button class="btn" onclick="excelCruzamentos()">⬇ Excel</button></div>
+  ${CZ.tipo ? `<div class="card small" style="margin-bottom:10px"><b>Critério:</b> ${esc(AP.CRUZ[CZ.tipo].criterio)}<br><b>Recomendação:</b> ${esc(AP.CRUZ[CZ.tipo].recomendacao)}</div>` : ''}
+  <div class="tw"><table><tr><th>Cruzamento</th><th>Gravidade</th><th>Pessoa</th><th>Situação</th><th>Saída</th><th>O que foi encontrado</th><th class="num">Valor</th></tr>
+    ${L.map(c => `<tr class="clic" onclick="verCruzamento(${c.id})"><td class="small">${esc((AP.CRUZ[c.tipo] || {}).titulo || c.tipo)}<br>${certChip(c.certeza)}</td><td>${sevChip(c.sev)}</td><td><b>${esc(c.pessoa)}</b>${c.cpf ? `<br><span class="small mut">CPF ${esc(mascCPF(c.cpf))}</span>` : ''}</td>
+      <td class="small">${esc(c.situacao || '')}</td><td class="small">${c.saida ? dBRa(c.saida) : ''}</td><td class="small">${esc(c.detalhe)}</td><td class="num b">${brl(c.valor)}</td></tr>`).join('') || '<tr><td colspan="7" class="mut" style="text-align:center;padding:24px">Nenhum caso.</td></tr>'}
+    ${L.length ? `<tr class="tot"><td colspan="6">TOTAL (${n0(L.length)} casos)</td><td class="num">${brl(tot)}</td></tr>` : ''}</table></div>`;
+}
+const mascCPF = c => String(c || '').replace(/\D/g, '').replace(/^(\d{3})\d{3}\d{3}(\d{2})$/, '$1.***.***-$2');
+window.verCruzamento = id => {
+  const c = CRZ.lista.find(x => x.id === id); if (!c) return;
+  const g = AP.CRUZ[c.tipo] || {}, ev = c.evidencia || {};
+  const linhas = Array.isArray(ev) ? ev : (ev.parcelas || []);
+  const cols = linhas.length ? Object.keys(linhas[0]) : [];
+  const fmt = (k, v) => /valor|pago$/.test(k) ? brl(v) : /^(vencimento|pago_em|data|sumiu_em)$/.test(k) ? dBRa(String(v || '').slice(0, 10)) : esc(v ?? '');
+  abrirSmart(`${g.titulo || c.tipo} · ${c.pessoa}`, `${esc(c.detalhe)}`,
+    `${!Array.isArray(ev) ? `<div class="grid" style="margin-top:12px">${kpi('Devido na saída', brl(ev.devido), `${n0(linhas.length)} parcela(s)`, 'k-warn')}${kpi('Descontado na rescisão', brl(ev.descontado_rescisao), 'evento Compra Loja no mês da saída', 'k-ok')}${kpi('Faltou descontar', brl(c.valor), ev.readmitido ? 'readmitido' : 'cobrar do ex-funcionário', 'k-bad')}</div>` : ''}
+    <div class="explica"><b>Critério.</b> ${esc(g.criterio || '')}<br><b>Recomendação.</b> ${esc(g.recomendacao || '')}<br><b>Responsável.</b> ${esc(g.responsavel || '')}</div>
+    ${linhas.length ? `<div class="tw" style="margin-top:12px;max-height:420px;overflow:auto"><table><tr>${cols.map(k => `<th>${esc(k.replace(/_/g, ' '))}</th>`).join('')}</tr>${linhas.map(l => `<tr>${cols.map(k => `<td class="${/valor|pago$/.test(k) ? 'num' : 'small'}">${fmt(k, l[k])}</td>`).join('')}</tr>`).join('')}</table></div>` : ''}`);
+};
+
+// ---------- RELATÓRIO DE AUDITORIA (formal) + EXCEL DO PLANO DE AÇÃO ----------
+function cruzRel(L) {
+  return `<table><tr><th>Cruzamento</th><th>Grav.</th><th>Pessoa</th><th>Situação</th><th>Saída</th><th>O que foi encontrado</th><th class="n">Valor</th></tr>
+    ${L.map(c => `<tr><td>${esc((AP.CRUZ[c.tipo] || {}).titulo || c.tipo)}<br><i>${esc(AP.CERTEZA[c.certeza] || '')}</i></td><td>${gChip(c.sev)}</td><td><b>${esc(c.pessoa)}</b>${c.cpf ? '<br>CPF ' + esc(mascCPF(c.cpf)) : ''}</td><td>${esc(c.situacao || '')}</td><td>${c.saida ? dBRa(c.saida) : ''}</td><td>${esc(c.detalhe)}</td><td class="n"><b>${brl(c.valor)}</b></td></tr>`).join('')}
+    <tr class="tot"><td colspan="6">TOTAL (${n0(L.length)} casos)</td><td class="n">${brl(L.reduce((s, c) => s + Number(c.valor), 0))}</td></tr></table>`;
+}
+window.relatorioAuditoria = () => {
+  const P = APT.parecer, L = APT.apontamentos;
+  const corpo = `<h2>1. Parecer</h2><div class="caso"><b style="font-size:14px">${esc(P.nivel)}</b><br>${esc(P.texto)}</div>
+    <div class="k"><div><b>${n0(L.length)}</b><span>apontamentos</span></div><div><b>${n0(L.filter(a => a.sev === 'alta').length)}</b><span>de alta gravidade</span></div>
+      <div><b>${n0(L.filter(a => a.certeza === 'comprovado').length)}</b><span>comprovados no dado</span></div><div><b>${brl(APT.totais.valor)}</b><span>valor envolvido (sem pontos de controle)</span></div>
+      <div><b>${brl(APT.totais.valorIrregular)}</b><span>confirmado irregular</span></div></div>
+    <h2>2. Escopo e método</h2><div class="desc">Contas a pagar do Sallamo (${periodoTxt()}, ${n0(R.titulos.length)} títulos), títulos excluídos do Sallamo (comparação das consultas guardadas), e cruzamentos com as bases do Portal: cadastro de funcionários, desligados, folha (desconto "Compra Loja") e crediário de funcionários. Cada achado traz o grau de certeza: <b>Comprovado no dado</b>, <b>Indício</b> (exige 2ª prova) ou <b>Ponto de controle</b>.</div>
+    <h2>3. Quadro-resumo dos apontamentos</h2>
+    <table><tr><th>Cód.</th><th>Apontamento</th><th>Grav.</th><th>Certeza</th><th class="n">Casos</th><th class="n">Sem análise</th><th class="n">Valor</th><th>Responsável</th><th>Prazo</th></tr>
+    ${L.map(a => `<tr><td><b>${a.cod}</b></td><td>${esc(a.titulo)}</td><td>${gChip(a.sev)}</td><td>${esc(a.certezaNome)}</td><td class="n">${n0(a.n)}</td><td class="n">${n0(a.abertos)}</td><td class="n">${brl(a.valor)}</td><td>${esc(a.responsavel)}</td><td>${a.prazo}</td></tr>`).join('')}
+    <tr class="tot"><td colspan="6">TOTAL (sem pontos de controle)</td><td class="n">${brl(APT.totais.valor)}</td><td colspan="2"></td></tr></table>
+    <h2 class="quebra">4. Apontamentos detalhados</h2>
+    ${L.map(a => `<div class="caso"><h3>${a.cod} · ${esc(a.titulo)} ${gChip(a.sev)} <span style="font-weight:400">· ${esc(a.certezaNome)}</span></h3>
+      <table><tr><td style="width:150px"><b>Condição</b></td><td>${esc(a.condicao)}</td></tr><tr><td><b>Critério</b></td><td>${esc(a.criterio)}</td></tr>
+      <tr><td><b>Risco / efeito</b></td><td>${esc(a.risco)}</td></tr><tr><td><b>Recomendação</b></td><td>${esc(a.recomendacao)}</td></tr>
+      <tr><td><b>Responsável · prazo</b></td><td>${esc(a.responsavel)} · ${a.prazo}</td></tr></table>
+      ${a.exemplos.length ? `<table><tr><th>Maiores casos</th><th>O que foi encontrado</th><th class="n">Valor</th></tr>${a.exemplos.map(e => `<tr><td>${esc(e.fornecedor)}</td><td>${esc(e.detalhe)}</td><td class="n">${brl(e.impacto)}</td></tr>`).join('')}</table>` : ''}</div>`).join('')}
+    ${CRZ.lista && CRZ.lista.length ? `<h2 class="quebra">5. Cruzamentos com RH, folha e crediário (todos os casos)</h2>${cruzRel(CRZ.lista)}` : ''}
+    <h2 class="quebra">6. Plano de ação</h2>
+    <table><tr><th>Cód.</th><th>Ação</th><th>Responsável</th><th>Prazo</th><th style="width:16%">Status / data</th><th style="width:16%">Evidência anexada</th></tr>
+    ${L.filter(a => a.certeza !== 'controle' || a.sev !== 'baixa').map(a => `<tr><td><b>${a.cod}</b></td><td>${esc(a.recomendacao)}</td><td>${esc(a.responsavel)}</td><td>${a.prazo}</td><td></td><td></td></tr>`).join('')}</table>
+    <h2>7. Limitações de escopo</h2><ul class="s">${APT.limitacoes.map(l => `<li>${esc(l)}</li>`).join('')}</ul>`;
+  imprimirHTML('Relatório de Auditoria · Contas a Pagar e Cruzamentos', corpo);
+};
+window.relatorioCruzamentos = () => {
+  const L = cruzFiltrados(); if (!L.length) return toast('Nenhum caso para imprimir.');
+  imprimirHTML('Cruzamentos · RH, folha e crediário' + (CZ.tipo ? ' · ' + AP.CRUZ[CZ.tipo].titulo : ''),
+    (CZ.tipo ? `<div class="desc"><b>Critério:</b> ${esc(AP.CRUZ[CZ.tipo].criterio)}<br><b>Recomendação:</b> ${esc(AP.CRUZ[CZ.tipo].recomendacao)}</div>` : '') + cruzRel(L));
+};
+window.excelPlano = async () => {
+  await carregarXLSX();
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(APT.apontamentos.map(a => ({Código: a.cod, Apontamento: a.titulo, Gravidade: SEV[a.sev], Certeza: a.certezaNome, Casos: a.n, 'Sem análise': a.abertos, Valor: a.valor,
+    Condição: a.condicao, Critério: a.criterio, Risco: a.risco, Recomendação: a.recomendacao, Responsável: a.responsavel, Prazo: a.prazo, Status: '', 'Data conclusão': '', Evidência: ''}))), 'Plano de ação');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([{Parecer: APT.parecer.nivel, Texto: APT.parecer.texto}, ...APT.limitacoes.map(l => ({Parecer: 'Limitação', Texto: l}))]), 'Parecer');
+  if (CRZ.lista) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(linhasCruzXL(CRZ.lista)), 'Cruzamentos RH-Crediário');
+  XLSX.writeFile(wb, `plano_de_acao_auditoria_${hojeISO()}.xlsx`);
+};
+const linhasCruzXL = L => L.map(c => ({Cruzamento: (AP.CRUZ[c.tipo] || {}).titulo || c.tipo, Certeza: AP.CERTEZA[c.certeza] || c.certeza, Gravidade: SEV[c.sev], Pessoa: c.pessoa, CPF: c.cpf, Situação: c.situacao, Saída: c.saida, Valor: Number(c.valor), Itens: c.qtde, 'O que foi encontrado': c.detalhe}));
+window.excelCruzamentos = async () => {
+  await carregarXLSX();
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(linhasCruzXL(cruzFiltrados())), 'Cruzamentos');
+  XLSX.writeFile(wb, `cruzamentos_rh_crediario_${hojeISO()}.xlsx`);
+};
+
+// ---------- BUSCA GLOBAL (cabeçalho · Ctrl+K ou /) ----------
+window.buscaGlobal = v => { if (!R) return toast('Clique em Analisar primeiro.'); B.q = v; B.pag = 0; ABA = 'busca'; render(); };
+document.addEventListener('keydown', e => {
+  const alvo = e.target && e.target.tagName;
+  if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(alvo))) {
+    const g = $('gBusca'); if (g && !$('vApp').classList.contains('hidden')) { e.preventDefault(); g.focus(); g.select(); }
+  }
+});
 
 // ---------- RELATÓRIOS (PDF / impressão) — sempre com totalização ----------
 const somaImp = a => a.reduce((s, o) => s + o.impacto, 0);
@@ -1172,9 +1349,11 @@ window.abrirRelatorio = () => {
     <div class="small mut" style="margin-top:4px">Abre a impressão do navegador — escolha <b>Salvar como PDF</b> no destino para gerar o arquivo. Todos os relatórios trazem totais por regra, gravidade, situação e total geral.</div>
     <label class="small">Tipo de relatório</label>
     <select id="rTipo" style="width:100%" onchange="$('rRegraBox').style.display=this.value==='regra'?'':'none'">
+      <option value="auditoria">📋 Relatório de Auditoria — parecer, apontamentos, cruzamentos RH/crediário e plano de ação</option>
+      <option value="cruz">🔗 Cruzamentos RH / folha / crediário (todos os casos)</option>
       <option value="regra">Por regra (uma regra)</option><option value="todas">Todas as regras — resumo + detalhe de cada regra</option>
       <option value="resumo">Resumo executivo (só totais)</option><option value="lista">Lista filtrada da aba Ocorrências (com os filtros e a busca atuais)</option></select>
-    <div id="rRegraBox"><label class="small">Regra</label><select id="rRegra" style="width:100%">${Object.entries(A.REGRAS).map(([k, r]) => `<option value="${k}" ${k === reg ? 'selected' : ''}>${k} · ${esc(r.nome)} (${n0(R.ocorrencias.filter(o => o.regra === k).length)})</option>`).join('')}</select></div>
+    <div id="rRegraBox" style="display:none"><label class="small">Regra</label><select id="rRegra" style="width:100%">${Object.entries(A.REGRAS).map(([k, r]) => `<option value="${k}" ${k === reg ? 'selected' : ''}>${k} · ${esc(r.nome)} (${n0(R.ocorrencias.filter(o => o.regra === k).length)})</option>`).join('')}</select></div>
     <div class="g2" style="gap:10px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
       <div><label class="small">Gravidade</label><select id="rSev" style="width:100%"><option value="">Todas</option><option value="alta">Só alta</option><option value="am">Alta + média</option></select></div>
       <div><label class="small">Situação da análise</label><select id="rSit" style="width:100%"><option value="">Todas</option><option value="pend">Pendentes / em análise</option><option value="irregular">Irregulares</option><option value="justificada">Justificadas</option><option value="corrigida">Corrigidas</option></select></div>
@@ -1188,6 +1367,8 @@ window.abrirRelatorio = () => {
 };
 window.gerarRelatorio = () => {
   const tipo = $('rTipo').value, sev = $('rSev').value, sit = $('rSit').value;
+  if (tipo === 'auditoria') { fechar(); return relatorioAuditoria(); }
+  if (tipo === 'cruz') { fechar(); CZ.tipo = ''; CZ.q = ''; return relatorioCruzamentos(); }
   const opt = {limite: Number($('rLim').value) || 0, ord: $('rOrd').value, titulos: $('rTit').checked, soResumo: tipo === 'resumo', mostrarRegra: false};
   let ocs = tipo === 'lista' ? filtradas() : R.ocorrencias;
   if (tipo === 'regra') ocs = ocs.filter(o => o.regra === $('rRegra').value);
