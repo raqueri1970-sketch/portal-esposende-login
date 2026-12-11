@@ -14,7 +14,10 @@ Tela aberta pelo card **Auditoria de Despesas e OS** do Portal e pelo item do me
 Dados no Supabase (`aud_despesas_relatorios`, `aud_os_carteira`), com acesso só para administrador, controladoria e
 diretoria. Entram pelo botão **Importar arquivos** (ou arrastando para a tela), vários de uma vez: o **PDF do VExpenses**
 ("Despesas por Usuários"), lido no navegador por `leitor-vexpenses.js` com auditoria automática, ou o `.json` gerado na
-auditoria detalhada (que o PDF não sobrescreve). Cada despesa pode ser ligada a uma OS (nº digitado ou "é esta" entre as OS
+auditoria detalhada (que o PDF não sobrescreve). As **Ordens de Serviço** do Globalthings (PDF "Listagem das Ordens de
+Serviços" ou planilha OrdemServico, abertas e fechadas) e os **Colaboradores** (planilha ou PDF) também entram por ali:
+`carteira-os.js` monta a carteira de OS no navegador (alertas, custo previsto, base das fechadas, prestadores, equipe,
+agenda, feriados, retrabalho e duplicadas), e despesas e requisições passam a reconhecer OS já fechadas. Cada despesa pode ser ligada a uma OS (nº digitado ou "é esta" entre as OS
 abertas da loja citada na observação; "loja 35" = 935), e a aba de OS mostra **Requisições × OS**.
 
 **Fotos dos comprovantes:** na importação do PDF as fotos (imagens RGB sem transparência; molduras do layout têm

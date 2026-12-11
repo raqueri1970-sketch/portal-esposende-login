@@ -9,7 +9,8 @@
 <script src="leitor-vexpenses.js?v=20261209-2"></script>
 <script src="../rh-apontamentos.js?v=20261209-2"></script>
 <script src="fotos-ia.js?v=20261209-7"></script>
-<script src="requisicoes.js?v=20261209-7"></script>
+<script src="requisicoes.js?v=20261211-1"></script>
+<script src="carteira-os.js?v=20261211-1"></script>
 <link rel="stylesheet" href="../obras/obras-contas-pagar/comum.css?v=20261025-15">
 <style>
 /* Auditoria de Despesas: cards por relatório e, dentro dele, um card para cada parte da auditoria */
@@ -104,7 +105,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
   <div class="top">
     <div><h1>🧾 Auditoria de Despesas</h1><div class="sub" id="quem"></div></div>
     <div class="row">
-      <button class="btn b-pri" onclick="$('fImp').click()" title="PDF do VExpenses (Despesas por Usuários), planilha .xlsx de requisição de material do almoxarifado, .json de relatório auditado ou da carteira de OS. Pode escolher vários de uma vez.">Importar arquivos</button>
+      <button class="btn b-pri" onclick="$('fImp').click()" title="PDF do VExpenses (Despesas por Usuários), Ordens de Serviço do Globalthings (PDF ou planilha, abertas e fechadas), Colaboradores (planilha ou PDF), planilha .xlsx de requisição de material, .json de relatório auditado ou da carteira de OS. Pode escolher vários de uma vez.">Importar arquivos</button>
       <input id="fImp" type="file" multiple accept=".pdf,application/pdf,.json,application/json,.xlsx,.xls" class="hidden" onchange="importar([...this.files])">
       <button class="btn" onclick="carregar()">Atualizar</button>
       <button class="btn" onclick="sair()">Sair</button>
@@ -112,7 +113,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
   </div>
 
   <div class="tabs" id="abas" style="margin-top:16px"><button class="on" data-t="tPainel" onclick="aba('tPainel')">⚑ Painel</button><button data-t="tDesp" onclick="aba('tDesp')">Relatórios de despesas</button><button data-t="tOS" onclick="aba('tOS')">Ordens de serviço</button><button data-t="tReq" onclick="aba('tReq')">Requisições de material</button></div>
-  <div class="drop" id="drop" onclick="$('fImp').click()">Arraste aqui os <b>PDFs do VExpenses</b> (pode ser vários de uma vez) — a <b>planilha de requisição de material</b> (.xlsx) — ou o .json da auditoria / da carteira de OS.<div class="imp" id="impLog"></div></div>
+  <div class="drop" id="drop" onclick="$('fImp').click()">Arraste aqui os <b>PDFs do VExpenses</b> (pode ser vários de uma vez) — as <b>Ordens de Serviço</b> do Globalthings (PDF ou planilha, abertas e fechadas) e os <b>Colaboradores</b> — a <b>planilha de requisição de material</b> (.xlsx) — ou o .json da auditoria / da carteira de OS.<div class="imp" id="impLog"></div></div>
   <div id="tPainel"><div class="card vazio" style="margin-top:16px">Carregando…</div></div>
   <div id="tDesp" class="hidden">
   <div id="vLista">
@@ -237,8 +238,44 @@ async function importar(files) {
   const st = (i, t, c) => { const e = $('imp' + i); if (e) { e.lastElementChild.className = c; e.lastElementChild.textContent = t; } };
   const outros = Object.entries(PAY).map(([relatorio, p]) => ({relatorio, despesas: p.despesas || []}));
   let ok = 0, ultimo = null, carteira = false, req = false;
+  // 1º: Ordens de Serviço (PDF/planilha do Globalthings) e Colaboradores viram uma carteira de OS só
+  const ehPdf = f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf', ehPlan = f => /\.(xlsx|xls|csv)$/i.test(f.name);
+  const ent = {fontes: []}, doLote = new Set(), nomeTipo = {os_abertas: 'OS abertas', os_fechadas: 'OS fechadas', colaboradores: 'colaboradores'};
   for (let i = 0; i < files.length; i++) {
-    const f = files[i]; st(i, 'lendo…', 'ag');
+    const f = files[i]; if (!ehPdf(f) && !ehPlan(f)) continue;
+    try {
+      let tipo = null, dados = null, data = '';
+      if (ehPdf(f)) {
+        const pj = await leitorPdf(); st(i, 'identificando…', 'ag');
+        tipo = CarteiraOS.tipoPdf(await CarteiraOS.linhasPdf(pj, new Uint8Array(await f.arrayBuffer()), null, 1));
+        if (!tipo) continue;
+        const pg = await CarteiraOS.linhasPdf(pj, new Uint8Array(await f.arrayBuffer()), (n, t) => st(i, `lendo página ${n} de ${t}…`, 'ag'));
+        dados = tipo === 'colaboradores' ? CarteiraOS.parseColabPdf(pg) : CarteiraOS.parseOS(pg); data = CarteiraOS.dataPdf(pg);
+        if (tipo !== 'colaboradores') ent[tipo + '_pdf'] = [...(ent[tipo + '_pdf'] || []), ...dados]; else ent.colaboradores = dados;
+      } else {
+        const r = CarteiraOS.lerPlanilha(await carregarXLSX(), (await carregarXLSX()).read(new Uint8Array(await f.arrayBuffer()), {type: 'array'}));
+        if (!r) continue; tipo = r.tipo; dados = r.dados;
+        if (tipo !== 'colaboradores') ent[tipo + '_pl'] = [...(ent[tipo + '_pl'] || []), ...dados]; else if (!ent.colaboradores) ent.colaboradores = dados;
+        data = f.lastModified ? CarteiraOS.iso(new Date(f.lastModified)) : '';
+      }
+      if (!dados.length) throw new Error(`arquivo de ${nomeTipo[tipo]} sem nenhuma linha reconhecida`);
+      if (tipo === 'os_abertas' && data && (!ent.snapshot || ehPdf(f))) ent.snapshot = data;
+      ent.fontes.push(`${nomeTipo[tipo]} (${ehPdf(f) ? 'PDF' : 'planilha'})`);
+      doLote.add(i); st(i, `${nomeTipo[tipo]}: ${dados.length} ${tipo === 'colaboradores' ? 'pessoa(s)' : 'OS'} lida(s)…`, 'ag');
+    } catch (e) { doLote.add(i); st(i, 'erro: ' + (e.message || e), 'er'); }
+  }
+  if (ent.fontes.length) {
+    const lidos = [...doLote].filter(i => !/^erro/.test(($('imp' + i) || {}).lastElementChild?.textContent || ''));
+    try {
+      if (!ent.snapshot && !(ent.os_abertas_pdf || ent.os_abertas_pl) && OSD) ent.snapshot = String(OSD.snapshot).slice(0, 10);
+      const p = CarteiraOS.montar({abertas_pdf: ent.os_abertas_pdf, abertas_pl: ent.os_abertas_pl, fechadas_pdf: ent.os_fechadas_pdf, fechadas_pl: ent.os_fechadas_pl,
+        colaboradores: ent.colaboradores, snapshot: ent.snapshot, fontes: Object.entries(ent.fontes.reduce((m, f) => { const [, t, o] = /^(.*) \((.*)\)$/.exec(f); (m[t] ||= new Set()).add(o); return m; }, {})).map(([t, o]) => `${t} (${[...o].join(' + ')})`)}, OSD && OSD.payload);
+      await importarOS(p); carteira = true; ok += lidos.length;
+      lidos.forEach(i => st(i, ($('imp' + i).lastElementChild.textContent || '').replace(/…$/, '') + ` · carteira de OS de ${dBR(p.snapshot)}: ${p.resumo.total} abertas, ${p.resumo.fechadas.total} fechadas, custo previsto ${brl(p.resumo.custo.total)}`, 'ok'));
+    } catch (e) { lidos.forEach(i => st(i, 'erro ao montar a carteira de OS: ' + (e.message || e), 'er')); }
+  }
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i]; if (doLote.has(i)) continue; st(i, 'lendo…', 'ag');
     try {
       if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
         const blobs = new Map();
@@ -287,15 +324,16 @@ function numLoja(d) {   // "loja 35" = código 935 na carteira de OS
 }
 const lojaDaOS = x => { const c = String(x.loja_cod ?? x.cod ?? '').replace(/\D/g, ''); if (!c) return null; const n = Number(c); return n >= 900 ? n - 900 : n; };
 const osNums = d => [...new Set([...(d.os_manual || []), ...(Array.isArray(d.os) ? d.os : []), ...osDaFoto(d)].map(String))];
+const osFechada = o => ((OSD && OSD.payload.fechadas) || []).find(x => String(x.os) === String(o));
 function osDaDespesa(d) {
   const L = (OSD && OSD.payload.os) || [], nums = osNums(d), n = numLoja(d);
-  return {n, ligadas: nums.map(o => ({o, x: L.find(x => String(x.os) === o)})),
+  return {n, ligadas: nums.map(o => ({o, x: L.find(x => String(x.os) === o) || osFechada(o)})),
     loja: n ? L.filter(x => lojaDaOS(x) === n && !nums.includes(String(x.os)) && (!x.aberta_em || !d.data_doc || dNum(x.aberta_em) <= dNum(d.data_doc))) : []};
 }
 const temOS = d => osNums(d).length > 0 || (OSD ? osDaDespesa(d).loja.length > 0 : false);
 function blocoOS(d) {
   const r = osDaDespesa(d), id = esc(d.id);
-  const lig = r.ligadas.map(({o, x}) => `<div class="it">${chip('OS ' + o, 'r-baixo')}<span>${x ? esc(x.servico) + ' · ' + esc(x.loja) + ' · ' + esc((x.reclamacao || '').slice(0, 70)) : 'fora da carteira aberta (fechada ou de outra fotografia)'}</span>${(d.os_manual || []).map(String).includes(o) ? `<button class="btn" style="padding:2px 8px" title="Desfazer" onclick="desligarOS('${id}','${esc(o)}')">×</button>` : ''}</div>`).join('');
+  const lig = r.ligadas.map(({o, x}) => `<div class="it">${chip('OS ' + o, 'r-baixo')}<span>${x ? (x.fechada_em ? 'fechada em ' + esc(String(x.fechada_em).slice(0, 10)) + ' · ' : '') + esc(x.servico) + ' · ' + esc(x.loja) + ' · ' + esc((x.reclamacao || '').slice(0, 70)) : 'fora da carteira (nem nas abertas nem nas fechadas importadas)'}</span>${(d.os_manual || []).map(String).includes(o) ? `<button class="btn" style="padding:2px 8px" title="Desfazer" onclick="desligarOS('${id}','${esc(o)}')">×</button>` : ''}</div>`).join('');
   const cand = r.loja.slice(0, 4).map(x => `<div class="it"><button class="btn" style="padding:2px 8px" onclick="ligarOS('${id}','${esc(x.os)}')">é esta</button><span class="mut">OS ${esc(x.os)} · ${esc(x.servico)} · ${x.dias} dias · ${esc((x.reclamacao || '').slice(0, 60))}</span></div>`).join('');
   return `<div class="osl"><div><b>OS</b> ${r.ligadas.length ? '' : r.n ? `<span class="mut">loja ${String(r.n).padStart(2, '0')}: ${r.loja.length ? r.loja.length + ' OS aberta(s) na carteira' : OSD ? 'nenhuma OS aberta na carteira' : 'carteira de OS não importada'}</span>` : '<span class="mut">sem loja informada</span>'}</div>${lig}${r.ligadas.length ? '' : cand}
     <div class="it"><input id="os_${id}" inputmode="numeric" placeholder="nº da OS" onkeydown="if(event.key==='Enter')ligarOS('${id}')"><button class="btn" style="padding:4px 10px" onclick="ligarOS('${id}')">Vincular</button></div></div>`;
@@ -449,7 +487,7 @@ function aba(t) { ['tPainel', 'tDesp', 'tOS', 'tReq'].forEach(x => $(x).classLis
 async function carregarOS() {
   const {data, error} = await sb.from('aud_os_carteira').select('snapshot,fonte,abertas,fechadas_base,custo_previsto,payload,importado_em').order('snapshot', {ascending: false}).limit(1);
   if (error) { OSD = null; $('tOS').innerHTML = `<div class="card vazio" style="margin-top:16px">Não foi possível carregar as OS: ${esc(error.message)}</div>`; return; }
-  if (!data || !data.length) { OSD = null; $('tOS').innerHTML = `<div class="card vazio" style="margin-top:16px">Nenhuma carteira de OS importada. Use <b>Importar arquivos</b> e escolha o .json da carteira de OS.</div>`; return; }
+  if (!data || !data.length) { OSD = null; $('tOS').innerHTML = `<div class="card vazio" style="margin-top:16px">Nenhuma carteira de OS importada. Use <b>Importar arquivos</b> e escolha as <b>Ordens de Serviço</b> do Globalthings (PDF ou planilha, abertas e fechadas) e os <b>Colaboradores</b> — ou o .json da carteira de OS.</div>`; return; }
   OSD = data[0];
 }
 async function importarOS(p) {
@@ -477,6 +515,25 @@ function tabela(cab, linhas, num = []) {
 }
 function barsN(obj, fmt = v => v, ordenar = true) { const it = ordenar ? Object.entries(obj).sort((a, b) => b[1] - a[1]) : Object.entries(obj); const mx = Math.max(...it.map(x => x[1])) || 1;
   return it.map(([k, v]) => `<div class="hbar"><span>${esc(k)}</span><span class="bt"><i style="width:${Math.max(v / mx * 100, .6)}%"></i></span><span class="bv">${fmt(v)}</span></div>`).join(''); }
+// despesas ligadas a OS (nº vinculado, lido na foto ou no relatório) × datas da OS aberta ou fechada
+function cruzamentoOS(p) {
+  if (!p.fechadas) return {itens: p.resumo.cruzamento || [], resumo: ''};
+  const A = new Map(p.os.map(x => [String(x.os), x])); p.fechadas.forEach(x => A.has(String(x.os)) || A.set(String(x.os), x));
+  const dd = s => { const n = dNum(s); return n ? new Date(+n.slice(0, 4), +n.slice(4, 6) - 1, +n.slice(6, 8)) : null; }, D = 864e5, out = [];
+  for (const [rel, pl] of Object.entries(PAY)) for (const d of (pl.despesas || [])) for (const o of osNums(d)) {
+    const x = A.get(String(o)), dt = dd(d.data_doc), desp = `#${rel} · ${d.fornecedor || d.conta || 'despesa ' + d.id} · ${brl(d.valor)}${d.data_doc ? ' · ' + d.data_doc : ''}`;
+    if (!x) { out.push({situacao: 'sem OS', os: 'OS ' + o, despesa: desp, texto: 'A OS não está entre as abertas nem as fechadas importadas: conferir o número.'}); continue; }
+    const ab = dd(x.aberta_em), fe = dd(x.fechada_em), per = `aberta em ${String(x.aberta_em).slice(0, 10)}${x.fechada_em ? ', fechada em ' + String(x.fechada_em).slice(0, 10) : ' (ainda aberta)'}`;
+    const base = {os: 'OS ' + o + ' · ' + x.servico, despesa: desp};
+    if (!dt || !ab) out.push({...base, situacao: 'confirmar', texto: `Sem data para comparar · OS ${per}.`});
+    else if (dt < ab - D) out.push({...base, situacao: 'divergente', texto: `Despesa ${Math.round((ab - dt) / D)} dia(s) antes da abertura da OS · ${per}.`});
+    else if (fe && dt > +fe + 7 * D) out.push({...base, situacao: 'atenção', texto: `Despesa ${Math.round((dt - fe) / D)} dia(s) depois do fechamento da OS · ${per}.`});
+    else out.push({...base, situacao: 'bate', texto: `Despesa dentro do período da OS · ${per}.`});
+  }
+  const ord = {'sem OS': 0, divergente: 1, 'atenção': 2, confirmar: 3, bate: 4}, n = k => out.filter(x => x.situacao === k).length;
+  out.sort((a, b) => ord[a.situacao] - ord[b.situacao]);
+  return {itens: out.slice(0, 150), resumo: out.length ? `${out.length} ligação(ões) despesa × OS: ${n('bate')} batem, ${n('divergente')} antes da abertura, ${n('atenção')} depois do fechamento, ${n('sem OS')} com OS desconhecida${out.length > 150 ? ' (mostrando as 150 primeiras, problemas primeiro)' : ''}.` : 'Nenhuma despesa ligada a OS ainda: vincule no card da despesa ou leia as fotos com IA.'};
+}
 function renderOS(p, snap) {
   const r = p.resumo, c = r.custo, al = r.alertas, fe = r.fechadas, L = p.os;
   const mais60 = L.filter(x => x.dias > 60).length;
@@ -484,7 +541,8 @@ function renderOS(p, snap) {
   const faixa = Object.fromEntries(ordemFaixa.filter(k => r.faixa[k]).map(k => [k, r.faixa[k]]));
   const RQ = requisicoesDaOS(), soma = a => a.reduce((t, i) => t + i.valor, 0);
   const osLig = L.filter(x => RQ.porOS[String(x.os)]), lojasReq = Object.entries(RQ.porLoja).sort((a, b) => soma(b[1]) - soma(a[1]));
-  const foraCart = Object.keys(RQ.porOS).filter(o => !L.some(x => String(x.os) === o));
+  const foraCart = Object.keys(RQ.porOS).filter(o => !L.some(x => String(x.os) === o) && !osFechada(o));
+  const cruz = cruzamentoOS(p);
   const servs = [...new Set(L.map(x => x.servico))].sort(), ofs = [...new Set(L.map(x => x.oficina))].sort(), als = Object.keys(al).sort();
   const secoes = [['osResumo', 'Resumo'], ['osCusto', 'Custo previsto'], ['osReq', 'Requisições × OS'], ['osCruz', 'Despesas × OS'], ['osPrest', 'Prestadores'], ['osExec', 'Equipe'], ['osBase', 'Base das fechadas'],
     ['osPreco', 'Preços'], ['osRuim', 'Fechadas sem resolver'], ['osAgenda', 'Agenda'], ['osRetr', 'Retrabalho'], ['osLojas', 'Lojas'], ['osLista', 'OS abertas']];
@@ -515,14 +573,14 @@ function renderOS(p, snap) {
     ${kpi('Deslocamento', brl(c.desloc), 'teto +20% por visita, rateado pelas OS da loja')}${kpi('Material', brl(c.material), 'preços das OS fechadas e dos cupons')}
     ${kpi('Prestadores', brl(c.prestador), 'mediana dos serviços externos com orçamento')}${kpi('Estacionamento', brl(c.estac), 'lojas em shopping')}
   </div>
-  <div class="card small mut" style="margin-top:14px">Como foi calculado: cada visita à loja sai do CD (ou de Natal, para o RN), a 7 km/L e com o teto de +20% da tabela de rotas, e é dividida entre as OS internas daquela loja. Material usa o preço mediano das OS fechadas (lâmpadas, plafons, spots, tinta, cadeira) e o preço pago nos cupons do relatório de despesas (assento, fechadura, porcelanato, kit de pintura, fluido de limpeza do ar, BRT). OS externas usam a mediana dos orçamentos aprovados do mesmo tipo de serviço. A mão de obra está em horas porque não há custo por hora cadastrado. <b>${c.sem_preco} OS não têm preço na base</b> e precisam de orçamento. Viagens com pernoite: ${c.pernoite.map(esc).join(', ') || '—'} (sem valor de hotel e refeição: não há lançamento desses custos nas OS).</div>
+  <div class="card small mut" style="margin-top:14px">Como foi calculado: ${c.sem_deslocamento ? '<b>deslocamento não calculado</b> (falta a tabela de rotas CD × lojas de uma carteira anterior); quando houver, ' : ''}cada visita à loja sai do CD (ou de Natal, para o RN), a 7 km/L e com o teto de +20% da tabela de rotas, e é dividida entre as OS internas daquela loja. Material usa o preço mediano das OS fechadas (lâmpadas, plafons, spots, tinta, cadeira) e o preço pago nos cupons do relatório de despesas (assento, fechadura, porcelanato, kit de pintura, fluido de limpeza do ar, BRT). OS externas usam a mediana dos orçamentos aprovados do mesmo tipo de serviço. A mão de obra está em horas porque não há custo por hora cadastrado. <b>${c.sem_preco} OS não têm preço na base</b> e precisam de orçamento. Viagens com pernoite: ${c.pernoite.map(esc).join(', ') || '—'} (sem valor de hotel e refeição: não há lançamento desses custos nas OS).</div>
   <div class="tw card" style="margin-top:14px"><h3>Preços usados</h3><table><thead><tr><th>Item</th><th class="n">Preço</th><th>Fonte</th></tr></thead><tbody>${r.precos_base.map(x => `<tr><td>${esc(x.chave)}</td><td class="n">${brl(x.preco)}</td><td>${esc(x.fonte)}</td></tr>`).join('')}</tbody></table></div>
 
   <h2 id="osReq">Requisições de reembolso × OS</h2>
   <div class="grid">
     ${kpi('OS com requisição vinculada', osLig.length, brl(osLig.reduce((t, x) => t + soma(RQ.porOS[String(x.os)]), 0)) + ' em despesas', osLig.length ? 'k-ok' : '')}
     ${kpi('Despesas sem nº de OS, com loja', lojasReq.reduce((t, x) => t + x[1].length, 0), brl(lojasReq.reduce((t, x) => t + soma(x[1]), 0)) + ' em ' + lojasReq.length + ' lojas', 'k-pagar')}
-    ${kpi('OS vinculadas fora da carteira', foraCart.length, 'fechadas ou de outra fotografia')}
+    ${kpi('OS vinculadas fora da carteira', foraCart.length, p.fechadas ? 'nem nas abertas nem nas fechadas importadas' : 'fechadas ou de outra fotografia')}
   </div>
   <div class="small mut" style="margin:8px 0 12px">Vincule cada despesa à OS no card da despesa (aba Relatórios › Despesas e OS): digite o nº ou clique em “é esta” numa das OS abertas da loja. Aqui aparece, por OS, quanto já saiu em reembolso.</div>
   ${osLig.length ? tabela(['OS', 'Loja', 'Serviço', 'Dias aberta', 'Requisições', 'Gasto em reembolso', 'Custo previsto'], osLig.map(x => { const q = RQ.porOS[String(x.os)]; return [esc(x.os), esc(x.loja), esc(x.servico), x.dias,
@@ -531,7 +589,7 @@ function renderOS(p, snap) {
     return [`<a href="#" onclick="event.preventDefault();$('fOLoja').value='${9 * 100 + Number(n)}';filtraOS();$('osLista').scrollIntoView({behavior:'smooth'})">Loja ${String(n).padStart(2, '0')}</a>`, q.length, brl(soma(q)), ab.length ? ab.slice(0, 6).map(x => 'OS ' + esc(x.os)).join(', ') + (ab.length > 6 ? '…' : '') : '—']; }), [1, 2]) : ''}
 
   <h2 id="osCruz">Relatório de despesas × OS (as datas batem?)</h2>
-  <div class="pgrid">${(r.cruzamento || []).map(x => `<div class="card ach ${SIT[x.situacao] === 'r-alto' ? 'alto' : SIT[x.situacao] === 'r-medio' ? 'medio' : 'baixo'}"><div class="row">${chip(x.situacao, SIT[x.situacao] || 'st')}<span class="small mut">${esc(x.os)}</span></div><h3>${esc(x.despesa)}</h3><p>${esc(x.texto)}</p></div>`).join('')}</div>
+  ${cruz.resumo ? `<div class="small mut" style="margin-bottom:8px">${cruz.resumo}</div>` : ''}<div class="pgrid">${cruz.itens.map(x => `<div class="card ach ${SIT[x.situacao] === 'r-alto' ? 'alto' : SIT[x.situacao] === 'r-medio' ? 'medio' : 'baixo'}"><div class="row">${chip(x.situacao, SIT[x.situacao] || 'st')}<span class="small mut">${esc(x.os)}</span></div><h3>${esc(x.despesa)}</h3><p>${esc(x.texto)}</p></div>`).join('')}</div>
 
   <h2 id="osPrest">Prestadores externos</h2>
   <div class="pgrid">${r.prestadores.map(x => `<div class="card dsp"><b>${esc(x.nome)}</b>
@@ -540,7 +598,7 @@ function renderOS(p, snap) {
     ${x.valor === 0 && x.fechadas + x.abertas > 3 ? '<div class="achd" style="color:#fca5a5">Nenhum valor registrado nas OS: o pagamento acontece fora do sistema e não dá para conferir preço por serviço.</div>' : ''}</div>`).join('')}</div>
 
   <h2 id="osExec">Quem executa (OS fechadas)</h2>
-  ${tabela(['Executor', 'Função', 'Cadastro', 'Horas', 'OS', 'Lojas'], r.executores.map(e => [esc(e.nome), esc(e.funcao || ''), e.cadastro === 'sim' ? chip('na equipe', 'r-baixo') : chip(e.cadastro === 'NÃO' ? 'fora do cadastro' : 'sem matrícula', 'r-alto'), nf(e.horas, 1), e.os, e.lojas]), [3, 4, 5])}
+  ${tabela(['Executor', 'Função', 'Cadastro', 'Horas', 'OS', 'Lojas'], r.executores.map(e => [esc(e.nome), esc(e.funcao || ''), e.cadastro === 'sim' ? chip('na equipe', 'r-baixo') : e.cadastro === '?' ? chip('importe os Colaboradores', 'st') : chip(e.cadastro === 'NÃO' ? 'fora do cadastro' : 'sem matrícula', 'r-alto'), nf(e.horas, 1), e.os, e.lojas]), [3, 4, 5])}
 
   <h2 id="osBase">Base das OS fechadas por tipo de serviço</h2>
   ${tabela(['Serviço', 'OS', 'Prazo mediano', 'Horas medianas', '% com material', 'Material mediano', '% externo', 'Prestador mediano'],
@@ -560,8 +618,8 @@ function renderOS(p, snap) {
   <div class="pgrid">${r.nao_resolvidas.map(x => `<div class="card ach alto"><div class="row">${chip(x.avaliacao || 'sem avaliação', 'r-medio')}<span class="small mut">OS ${esc(x.os)} · fechada ${esc(x.fechada)}</span></div><b>${esc(x.loja)}</b><div class="ref">${esc(x.servico)}${x.prestador ? ' · ' + esc(x.prestador) : ''}</div><p>“…${esc(x.texto)}”</p></div>`).join('')}</div>
 
   <h2 id="osAgenda">Agenda da equipe: o que não fecha</h2>
-  ${tabela(['Executor', 'Saiu da OS', 'Loja', 'às', 'Entrou na OS', 'Loja', 'às', 'Intervalo', 'Viagem mínima'], r.imposs.map(x => [esc(x.pessoa), x.os_a, x.loja_a, x.fim_a, x.os_b, x.loja_b, x.ini_b, nf(x.intervalo_h, 2) + ' h', nf(x.viagem_h, 2) + ' h']), [7, 8])}
-  <div class="small mut" style="margin:8px 0 14px">Intervalo entre duas OS menor que 70% do tempo de viagem entre as lojas. Ou o horário foi lançado depois, em lote, ou a pessoa não estava lá.</div>
+  ${tabela(['Executor', 'Saiu da OS', 'Loja', 'às', 'Entrou na OS', 'Loja', 'às', 'Intervalo', 'Viagem mínima'], r.imposs.map(x => [esc(x.pessoa), x.os_a, x.loja_a, x.fim_a, x.os_b, x.loja_b, x.ini_b, nf(x.intervalo_h, 2) + ' h', x.viagem_h == null ? '—' : nf(x.viagem_h, 2) + ' h']), [7, 8])}
+  <div class="small mut" style="margin:8px 0 14px">${p.versao >= 2 ? 'Saiu de uma loja e entrou em outra em menos de 15 minutos, no mesmo dia (ou com horários sobrepostos).' : 'Intervalo entre duas OS menor que 70% do tempo de viagem entre as lojas.'} Ou o horário foi lançado depois, em lote, ou a pessoa não estava lá.</div>
   ${r.feriado.length ? tabela(['Executor', 'OS', 'Loja', 'Data', 'Feriado', 'Horas'], r.feriado.map(x => [esc(x.pessoa), x.os, x.loja, x.data, esc(x.feriado), nf(x.horas, 1)]), [5]) : ''}
 
   <h2 id="osRetr">Retrabalho e OS duplicadas</h2>
@@ -570,7 +628,7 @@ function renderOS(p, snap) {
 
   <h2 id="osLojas">Lojas</h2>
   <div class="pgrid">${r.lojas.slice(0, 60).map(l => `<div class="card rel" style="cursor:pointer" title="Ver as OS abertas desta loja" onclick="osDaLoja('${esc(l.cod)}')">
-    <div class="row" style="justify-content:space-between"><b>${esc(l.loja)}</b>${l.alta ? chip(l.alta + ' alta', 'r-alto') : ''}</div><div class="small mut">${esc(l.cidade)} · base ${esc(l.base)}</div>
+    <div class="row" style="justify-content:space-between"><b>${esc(l.loja)}</b>${l.alta ? chip(l.alta + ' alta', 'r-alto') : ''}</div><div class="small mut">${l.cidade || l.base ? esc(l.cidade) + (l.base ? ' · base ' + esc(l.base) : '') : esc(l.cod)}</div>
     <div class="lin"><span>OS abertas</span><b>${l.os}</b></div><div class="lin"><span>Mais de 60 dias</span><b>${l.mais60}</b></div>
     <div class="lin"><span>Idade média</span><b>${nf(l.idade_media, 0)} dias</b></div><div class="lin"><span>Custo previsto</span><b>${brl(l.custo)}</b></div></div>`).join('')}</div>
 
