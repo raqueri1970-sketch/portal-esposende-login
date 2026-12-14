@@ -214,12 +214,16 @@ const PM_DSC_RE=/falta|atraso|dsr|repouso|banco de horas|horas negativ|hora nega
 let pmDesl=new Map();
 async function pmLoadDesl(){try{const r=await pmSb.from('cred_desligados').select('matricula,saida').limit(20000);if(r.error)throw r.error;(r.data||[]).forEach(x=>{const c=PM.code(x.matricula||''),d=String(x.saida||'').slice(0,10);if(c&&d)pmDesl.set(c,d)})}catch(e){console.warn('[Ponto mensal] desligados:',e.message||e)}}
 /* quadro do período: ativos no fim, admitidos e demitidos entre o início e o fim do ponto */
+/* cobertura do espelho: colaboradores ativos na folha do mês (salário, não desligado) que não estão no espelho de ponto */
+function pmCobertura(comp){if(!pmFolha||!pmFolha.has(comp)||!pmDados.has(comp))return null;const em=new Set(pmDados.get(comp).map(x=>x.c));let fa=0,sem=0;
+  pmFolha.get(comp).forEach((v,c)=>{if(v.sal>0&&!/deslig/i.test(v.sit)&&!v.desl){fa++;if(!em.has(c))sem++}});return {fa,sem,pct:fa?sem/fa:0}}
+function pmCobBaixa(rows){return rows.map(r=>({r,c:pmCobertura(r.competencia)})).filter(x=>x.c&&x.c.pct>0.1)}
 function pmIsoD(v){const s=String(v||'');let m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);if(m)return m[0];m=s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);return m?m[3]+'-'+m[2]+'-'+m[1]:''}
 function pmQuadroDe(rows){const ini=rows[0].periodo_ini,fim=rows[rows.length-1].periodo_fim,dem=new Map(),adm=new Set();let semF=0;
   pmDesl.forEach((d,c)=>{if(d>=ini&&d<=fim)dem.set(c,d)});
   if(pmFolha)pmFolha.forEach(f=>f.forEach((v,c)=>{const dd=pmIsoD(v.desl),da=pmIsoD(v.adm);if(dd&&dd>=ini&&dd<=fim)dem.set(c,dd);if(da&&da>=ini&&da<=fim)adm.add(c)}));
   if(pmFolha)rows.forEach(r=>{if(!pmFolha.has(r.competencia))semF++});
-  const last=rows[rows.length-1],L=pmDados.get(last.competencia)||[],ativos=L.filter(p=>!(dem.has(p.c)&&dem.get(p.c)<=fim)).length;
+  const last=rows[rows.length-1],L=pmDados.get(last.competencia)||[],ativos=L.filter(p=>{const d=dem.get(p.c);return !(d&&d>=last.periodo_ini&&d<=fim)}).length;
   return {ini,fim,ativos,ponto:L.length,dem:dem.size,adm:adm.size,demSet:dem,semF,rot:ativos?dem.size/ativos:0}}
 async function pmLoadFolhas(){
   try{const r=await pmSb.from('rh_folhas_competencias').select('competencia,arquivo,dados_gz').order('ordem');if(r.error)throw r.error;
@@ -328,12 +332,17 @@ function pmAgg(lists){/* lists = [[comp, pessoas]] em ordem */
   return [...M.values()];
 }
 /* Totais a partir das pessoas (mesma regra do núcleo + R$); no acumulado, pessoas = pessoas diferentes */
-function pmTot(ppl){
+function pmTot(ppl,bd){/* bd = [1º mês, último mês] da visão (opcional) */
   const T={pessoas:ppl.length,prev:0,perd:0,perdR:0,est:0,
     falta:{p:0,d:0,m:0,R:0,b:{p:0,d:0,m:0,R:0}},atraso:{p:0,d:0,m:0,R:0},
     atest:{p:0,ep:0,d:0,parc:0,m:0,R:0,reinc:0,reincR:0,reincM:0,dist:[0,0,0,0,0,0].map(()=>({p:0,ep:0,d:0,m:0,R:0}))},
     afast:{p:0,d:0,R:0,inteiro:0,t:{INSS:{p:0,d:0,R:0},ACID:{p:0,d:0,R:0},MAT:{p:0,d:0,R:0}}},ferias:{p:0,d:0},
     banco:{ini:{neg:{p:0,h:0,R:0},pos:{p:0,h:0,R:0}},fim:{neg:{p:0,h:0,R:0},pos:{p:0,h:0,R:0}},com:0}};
+  /* posição do banco: início = quem está no 1º mês da visão (saldo anterior); fim = quem está no último mês (saldo final).
+     No acumulado, quem saiu antes do último mês não entra no saldo final, e quem entrou depois do 1º mês não entra no inicial
+     (assim o saldo em 20/11 do acumulado é igual ao do mês de novembro). */
+  let c1=bd?bd[0]:null,c2=bd?bd[1]:null;if(!bd)ppl.forEach(p=>{const a=p.ini||'',b=p.fim||'';if(a&&(c1==null||a<c1))c1=a;if(b&&(c2==null||b>c2))c2=b});
+  const noIni=p=>!p.ini||p.ini===c1,noFim=p=>!p.fim||p.fim===c2;
   ppl.forEach(p=>{T.prev+=p.prev;T.perd+=p.perd;T.perdR+=p.perdR;if(p.est>=2)T.est++;
     if(p.fD||p.fM){T.falta.p++;T.falta.d+=p.fD;T.falta.m+=p.fM;T.falta.R+=p.fR}
     if(p.fbD){T.falta.b.p++;T.falta.b.d+=p.fbD;T.falta.b.m+=p.fbM;T.falta.b.R+=p.fbR}
@@ -342,13 +351,13 @@ function pmTot(ppl){
     const b=T.atest.dist[Math.min(p.tE,5)];b.p++;b.ep+=p.tE;b.d+=p.tD;b.m+=p.tM;b.R+=p.tR;
     if(p.xD){T.afast.p++;T.afast.d+=p.xD;T.afast.R+=p.xR;if(p.xD>=p.nd)T.afast.inteiro++;Object.keys(T.afast.t).forEach(k=>{const dd=p.xTs?p.xTs[k]||0:(p.xT===k?p.xD:0);if(dd){const t=T.afast.t[k];t.p++;t.d+=dd;t.R+=dd*p.sal/30}})}
     if(p.feD){T.ferias.p++;T.ferias.d+=p.feD}
-    const bi=p.sa,bf=p.sd;if(bf!=null)T.banco.com++;
+    const bi=noIni(p)?p.sa:null,bf=noFim(p)?p.sd:null;if(bf!=null)T.banco.com++;
     if(bi!=null&&bi<0){T.banco.ini.neg.p++;T.banco.ini.neg.h+=bi;T.banco.ini.neg.R+=bi*p.vh}if(bi!=null&&bi>0){T.banco.ini.pos.p++;T.banco.ini.pos.h+=bi;T.banco.ini.pos.R+=bi*p.vh}
     if(bf!=null&&bf<0){T.banco.fim.neg.p++;T.banco.fim.neg.h+=bf;T.banco.fim.neg.R+=bf*p.vh}if(bf!=null&&bf>0){T.banco.fim.pos.p++;T.banco.fim.pos.h+=bf;T.banco.fim.pos.R+=bf*p.vh}});
   /* banco negativo × folha: descontado e não descontado (folha dos meses da visão) */
   T.bf={dB:0,dBp:0,dF:0,dFp:0,negP:0,comP:0,comR:0,semP:0,semH:0,semR:0,sf:0};
   ppl.forEach(p=>{const b=T.bf;if(p.dscB>0.005){b.dB+=p.dscB;b.dBp++}if(p.dscF>0.005){b.dF+=p.dscF;b.dFp++}
-    if(p.sdF!=null&&p.sdF<-0.005){b.negP++;if(!(p.fOk>=(p.meses?p.meses.length:1)))b.sf++;else if(p.dsc>0.005){b.comP++;b.comR+=p.dsc}else{b.semP++;b.semH+=-p.sdF;b.semR+=-(p.sdFR||0)}}});
+    if(noFim(p)&&p.sdF!=null&&p.sdF<-0.005){b.negP++;if(!(p.fOk>=(p.meses?p.meses.length:1)))b.sf++;else if(p.dsc>0.005){b.comP++;b.comR+=p.dsc}else{b.semP++;b.semH+=-p.sdF;b.semR+=-(p.sdFR||0)}}});
   T.nsd={p:0,h:0,R:0,sf:0};ppl.forEach(p=>{if(p.nsd>0){T.nsd.p++;T.nsd.h+=p.nsd;T.nsd.R+=p.nsdR}if(p.nsdSF)T.nsd.sf++});
   T.abs=T.prev?T.perd/T.prev:0;return T;
 }
@@ -371,6 +380,7 @@ function pmCoverage(){
   const msg=[];
   if(miss.length)msg.push('<b>Meses fechados sem espelho carregado:</b> '+miss.join(', ')+'. O acumulado do ano não inclui esses meses — carregue em "Arquivos".');
   if(low.length)msg.push('<b>Base possivelmente incompleta:</b> '+low.map(x=>x.rotulo+' ('+pmN(x.pessoas)+' colaboradores, média '+pmN(avg)+')').join(', ')+'.');
+  const cb=pmCobBaixa(L);if(cb.length)msg.push('<b>Espelho de ponto incompleto:</b> '+cb.map(x=>x.r.rotulo+' ('+pmN(x.c.sem)+' de '+pmN(x.c.fa)+' ativos da folha sem ponto · '+pmP(x.c.pct)+')').join(', ')+'. Horas e R$ desses meses ficam abaixo do real e a comparação entre meses fica distorcida — carregue o espelho completo (todas as empresas/lojas) em "Arquivos".');
   if(semF.length)msg.push('<b>Valores estimados</b> em '+semF.map(x=>x.rotulo).join(', ')+': a folha do mês ainda não foi importada; usei o salário da folha mais próxima de cada colaborador.');
   const old=L.filter(x=>x.regra!==PM.REGRA);if(old.length)msg.push('Meses gravados com regra antiga ('+old.map(x=>x.rotulo).join(', ')+'): carregue o PDF de novo para recalcular.');
   if(pmConf.length)msg.push('<b>Conferência falhou:</b> a soma dos colaboradores não bate com o total gravado em '+pmConf.join(', ')+'. Carregue o PDF desse mês de novo.');
@@ -395,7 +405,7 @@ async function pmRender(){
   const month=new Map();L.forEach(r=>{const pp=pmAgg([[r.competencia,pmDados.get(r.competencia)]]).filter(F);month.set(r.competencia,{r,ppl:pp,T:pmTot(pp)})});
   const rows=pmView==='ano'?L:L.filter(x=>x.competencia===pmView);
   const ppl=pmAgg(rows.map(r=>[r.competencia,pmDados.get(r.competencia)])).filter(F);
-  const T=pmTot(ppl);
+  const T=pmTot(ppl,[rows[0].competencia,rows[rows.length-1].competencia]);
   const label=pmView==='ano'?'Acumulado '+rows[0].rotulo.slice(0,3)+'–'+rows[rows.length-1].rotulo+' ('+rows.length+' mes'+(rows.length>1?'es':'')+')':rows[0].rotulo+' · '+pmBR(rows[0].periodo_ini)+' a '+pmBR(rows[0].periodo_fim);
   const per=pmView==='ano'?'acumulado de '+rows.length+' mês(es) · ponto '+pmBR(rows[0].periodo_ini)+' a '+pmBR(rows[rows.length-1].periodo_fim):'período '+pmBR(rows[0].periodo_ini)+' a '+pmBR(rows[0].periodo_fim);
   L.forEach(r=>{month.get(r.competencia).T.q=pmQuadroDe([r])});T.q=pmQuadroDe(rows);
@@ -531,7 +541,7 @@ function pmGTable(cols,rows,tot,onclickFn,firstH,sel){
 }
 let pmGL=[],pmGR=[];
 function pmGroups(){
-  const G=(key)=>{const M=new Map();pmV.ppl.forEach(p=>{const k=key(p);(M.get(k)||M.set(k,[]).get(k)).push(p)});return [...M.entries()].map(([k,ppl])=>({k:pmEsc(k),ppl,T:pmTot(ppl)}))};
+  const G=(key)=>{const M=new Map();pmV.ppl.forEach(p=>{const k=key(p);(M.get(k)||M.set(k,[]).get(k)).push(p)});const bd=[pmV.rows[0].competencia,pmV.rows[pmV.rows.length-1].competencia];return [...M.entries()].map(([k,ppl])=>({k:pmEsc(k),ppl,T:pmTot(ppl,bd)}))};
   pmGL=G(p=>p.lj?String(p.lt||p.lj):'CD / Escritório · '+(p.lt||'sem lotação'));pmGR=G(pmRegDe);
 }
 function pmGSort(m){return {geral:g=>g.T.perdR,pessoas:g=>g.T.perdR,fa:g=>g.T.falta.R+g.T.falta.b.R+g.T.atraso.R,atest:g=>g.T.atest.R,afast:g=>g.T.afast.R,banco:g=>-g.T.banco.fim.neg.R}[m]}
@@ -836,7 +846,9 @@ function pmReport(){
   const fP=V.ppl.filter(p=>p.fD+p.fbD>0||p.fM>0).length,fal=T.falta,fD=fal.d+fal.b.d,fR=fal.R+fal.b.R,fM=fal.m+fal.b.m,B=T.banco,liq=B.fim.neg.R+B.fim.pos.R,vn=B.fim.neg.h-B.ini.neg.h;
   const per=ano?'Acumulado '+V.rows[0].rotulo.slice(0,3)+' a '+V.rows[V.rows.length-1].rotulo+' ('+n+' meses)':V.rows[0].rotulo;
   const head=(pg)=>'<header><img src="'+logo+'" alt="Esposende"><div><h1>Relatório da Diretoria · Faltas, atrasos, atestados, afastados e banco de horas</h1><div class="s"><b>'+per+'</b> · ponto '+pmBR(V.ini)+' a '+fim+' · '+pmN(T.pessoas)+' colaboradores'+(V.q?' · filtro: '+pmEsc(V.q):'')+'</div></div><div class="r">Auditoria de RH · folha '+pg+' de 2<br>'+new Date().toLocaleString('pt-BR')+'</div></header>';
-  const aviso=semF.length?'<div class="av"><b>Atenção:</b> folha de '+semF.join(', ')+' ainda não importada: valores desse(s) mês(es) estimados pelo salário da folha mais próxima; admitidos, descontos na folha e "negativo sem desconto" desse(s) mês(es) ainda não aparecem (demitidos vêm também da lista de desligados do RH).</div>':'';
+  const cb=pmCobBaixa(V.rows);
+  const aviso=(semF.length?'<div class="av"><b>Atenção:</b> folha de '+semF.join(', ')+' ainda não importada: valores desse(s) mês(es) estimados pelo salário da folha mais próxima; admitidos, descontos na folha e "negativo sem desconto" desse(s) mês(es) ainda não aparecem (demitidos vêm também da lista de desligados do RH).</div>':'')
+   +(cb.length?'<div class="av"><b>Base incompleta:</b> o espelho de ponto não traz todos os colaboradores da folha em '+cb.map(x=>x.r.rotulo.slice(0,3)+' ('+pmP(1-x.c.pct)+' coberto)').join(', ')+'. Faltas, atrasos, atestados e R$ desses meses estão abaixo do real e as comparações entre meses ficam distorcidas até o espelho completo ser carregado.</div>':'');
   /* ---------- folha 1: visão geral ---------- */
   const Q=T.q,BF=T.bf;
   let p1=head(1)+aviso+'<div class="sec">Quadro do período <small>'+pmBR(V.ini)+' a '+fim+'</small></div><div class="ks k4 kq">'
