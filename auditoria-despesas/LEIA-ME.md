@@ -38,3 +38,10 @@ repositório (ver `.gitignore`). Ferramentas de geração ficam no repositório 
 - O nº da OS vem do campo **Obs** da requisição (ou é vinculado à mão na tela). Sem ele, o sistema procura na carteira de OS a OS aberta da mesma loja, antes da requisição, com tipo de serviço compatível com o material (pontua quantidade e palavras da reclamação).
 - Resultado por requisição: bate com a OS · não bate com a OS · sem nº de OS mas com OS compatível · sem OS compatível · manutenção sem loja/OS (CD) · consumo/limpeza (não é material de OS).
 - Apontamentos extras: OS de outra loja, mesmo material pedido de novo para a loja em menos de 30 dias e material requisitado que também foi comprado por reembolso (±30 dias, mesma loja). Entram no Painel e têm Aprovar/Reprovar.
+
+## Imprimir e salvar em PDF as divergências (`impressao.js`)
+No quadro de cada apontamento (ex.: *Duplicadas no relatório*) e no de cada veículo: **🖨 Imprimir** e **⬇ PDF** no topo
+(todas as divergências) e em cada linha (só aquela). Nas duplicadas cada par sai uma vez, com os dois comprovantes lado a lado,
+os dados e a revisão de cada lado, o *por quê*, linhas de assinatura e a logo oficial (`logo-esposende.jpg`, mesma arte do
+LOGO_B64 do almoxarifado). Imprimir usa o diálogo do navegador (A4); PDF é gerado com jsPDF e baixado direto.
+Mesmo código do repositório sistema-de-auditoria: ao mudar lá, copiar `impressao.js` e `fotos-ia.js` para cá.
