@@ -40,12 +40,32 @@ function impDocVeiculo(p) {
       porque: i.pl ? 'Placa: ' + (i.pl.fonte || '') + (i.pl.aprox ? ' (lido ' + i.pl.aprox + ')' : '') : '', rev: null,
       cards: [{titulo: 'Despesa', rel: String(i.r.relatorio), id: String(i.d.id), d: i.d}]}))};
 }
+// Quando o relatório foi apresentado: o PDF do VExpenses só tem a data de cada despesa (a da compra, informada pelo
+// técnico) e a Linha do Tempo do relatório (Criado, Enviado, Aprovado, Pago). A data de apresentação é o "Enviado".
+const impDia = s => { const m = /^(\d\d)\/(\d\d)\/(\d{4})/.exec(String(s || '')); return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null; };
+const impDH = s => String(s || '').slice(0, 16); // dd/mm/aaaa hh:mm
+function impEnvio(rel, d) {
+  const lt = ((typeof PAY !== 'undefined' && PAY[rel]) || {}).linha_tempo || [];
+  if (!lt.length) return [];
+  const de = a => lt.filter(x => x.acao === a), env = de('Enviado'), cri = de('Criado')[0], apr = de('Aprovado').slice(-1)[0], pag = de('Pago').slice(-1)[0];
+  const out = [];
+  if (env.length) {
+    const dc = impDia(d && d.data_doc), de1 = impDia(env[0].data), dias = dc && de1 ? Math.round((de1 - dc) / 864e5) : null;
+    out.push(`Enviado (apresentado) em ${impDH(env[0].data)}${env[0].usuario ? ' por ' + env[0].usuario : ''}`
+      + (dias != null ? ` · ${dias < 0 ? 'ANTES da data da despesa (' + -dias + ' dia(s))' : dias === 0 ? 'no mesmo dia da despesa' : dias + ' dia(s) após a despesa'}` : '')
+      + (env.length > 1 ? ` · reenviado ${env.length - 1}x, último em ${impDH(env[env.length - 1].data)}` : ''));
+  } else out.push('Relatório sem registro de envio na Linha do Tempo do VExpenses');
+  const extra = [cri ? 'criado em ' + impDH(cri.data) : '', apr ? 'aprovado' + (apr.usuario ? ' por ' + apr.usuario : '') + ' em ' + impDH(apr.data) : '', pag ? 'pago em ' + impDH(pag.data) : ''].filter(Boolean);
+  if (extra.length) out.push('Relatório ' + extra.join(' · '));
+  return out;
+}
 function impLinhasCard(c) {
   const d = c.d; if (!d) return [`Despesa não encontrada: o relatório #${c.rel} não está importado aqui.`];
   const L = d.leitura || {};
   return [
-    `${d.data_doc || ''} ${d.hora_doc || ''}`.trim() + (d.conta ? ' · ' + d.conta : ''),
-    (d.documento ? 'Doc. ' + d.documento : '') + (d.loja ? (d.documento ? ' · ' : '') + 'Loja ' + d.loja : ''),
+    'Data da despesa: ' + (`${d.data_doc || ''} ${d.hora_doc || ''}`.trim() || 'não informada') + (d.conta ? ' · ' + d.conta : ''),
+    ...impEnvio(c.rel, d),
+    [d.documento ? 'Doc. ' + d.documento : '', d.loja && d.loja !== '—' ? d.loja : ''].filter(Boolean).join(' · '),
     L.total != null ? 'Cupom lido: ' + brl(L.total) + (L.data ? ' · ' + L.data : '') + (L.hora ? ' ' + L.hora : '') + (L.placa ? ' · placa ' + L.placa : '') : '',
     d.obs ? 'Obs.: ' + String(d.obs).slice(0, 220) : '',
     c.rev !== undefined ? 'Revisão: ' + impRevTxt(c.rev) : ''
