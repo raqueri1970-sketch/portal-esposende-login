@@ -215,8 +215,13 @@ let pmDesl=new Map();
 async function pmLoadDesl(){try{const r=await pmSb.from('cred_desligados').select('matricula,saida').limit(20000);if(r.error)throw r.error;(r.data||[]).forEach(x=>{const c=PM.code(x.matricula||''),d=String(x.saida||'').slice(0,10);if(c&&d)pmDesl.set(c,d)})}catch(e){console.warn('[Ponto mensal] desligados:',e.message||e)}}
 /* quadro do período: ativos no fim, admitidos e demitidos entre o início e o fim do ponto */
 /* cobertura do espelho: colaboradores ativos na folha do mês (salário, não desligado) que não estão no espelho de ponto */
+/* cargo de gestão (gerente/subgerente/diretor): sem controle de jornada (CLT art. 62, II) — o AbsisRH não gera espelho */
+const PM_GEST_RE=/(^|[^a-z])(sub)?gerente|(^|[^a-z])diretor|superintendente/;
+function pmGestao(cargo){return PM_GEST_RE.test(pmNorm(cargo))}
+/* desligamento posterior ao fim do mês (cred_desligados ou qualquer folha carregada): o espelho emitido depois da saída não traz a pessoa */
+function pmSaiuDepois(c,fim){let d=pmDesl.get(c)||'';if(pmFolha)pmFolha.forEach(f=>{const v=f.get(c),dd=v?pmIsoD(v.desl):'';if(dd&&(!d||dd<d))d=dd});return d&&d>fim?d:''}
 function pmCobertura(comp){if(!pmFolha||!pmFolha.has(comp)||!pmDados.has(comp))return null;const em=new Set(pmDados.get(comp).map(x=>x.c));let fa=0,sem=0;
-  pmFolha.get(comp).forEach((v,c)=>{if(v.sal>0&&!/deslig/i.test(v.sit)&&!v.desl){fa++;if(!em.has(c))sem++}});return {fa,sem,pct:fa?sem/fa:0}}
+  pmFolha.get(comp).forEach((v,c)=>{if(v.sal>0&&!/deslig/i.test(v.sit)&&!v.desl&&!pmGestao(v.cargo)){fa++;if(!em.has(c))sem++}});return {fa,sem,pct:fa?sem/fa:0}}
 function pmCobBaixa(rows){return rows.map(r=>({r,c:pmCobertura(r.competencia)})).filter(x=>x.c&&x.c.pct>0.1)}
 function pmIsoD(v){const s=String(v||'');let m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);if(m)return m[0];m=s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);return m?m[3]+'-'+m[2]+'-'+m[1]:''}
 function pmQuadroDe(rows){const ini=rows[0].periodo_ini,fim=rows[rows.length-1].periodo_fim,dem=new Map(),adm=new Set();let semF=0;
@@ -616,11 +621,18 @@ function pmApont(){
     d:'colaborador com ponto registrado e sem a verba de salário (2004) na folha do mesmo mês',
     rec:'Verificar admissão, transferência entre empresas/CNPJ, afastamento ou cadastro com matrícula diferente entre ponto e folha.'});
   /* na folha e sem espelho de ponto */
-  const fl=[];if(pmFolha){const q=V.P,txt=q&&q.text.length?q.text:null;V.rows.forEach(r=>{const f=pmFolha.get(r.competencia);if(!f)return;const em=new Set(pmDados.get(r.competencia).map(x=>x.c));
-    f.forEach((v,c)=>{if(v.sal>0&&!/deslig/i.test(v.sit)&&!v.desl&&!em.has(c)){if(txt&&!txt.every(w=>pmNorm(v.nome+' '+c+' '+v.cargo+' '+v.lot).includes(w)))return;fl.push({comp:r.rotulo,c,...v})}})})}
+  const fl=[],flG=[],flS=[];if(pmFolha){const q=V.P,txt=q&&q.text.length?q.text:null;V.rows.forEach(r=>{const f=pmFolha.get(r.competencia);if(!f)return;const em=new Set(pmDados.get(r.competencia).map(x=>x.c));
+    f.forEach((v,c)=>{if(v.sal>0&&!/deslig/i.test(v.sit)&&!v.desl&&!em.has(c)){if(txt&&!txt.every(w=>pmNorm(v.nome+' '+c+' '+v.cargo+' '+v.lot).includes(w)))return;
+      const sd=pmSaiuDepois(c,r.periodo_fim),x={comp:r.rotulo,c,...v};if(sd){x.sit='Desligado em '+pmBR(sd);flS.push(x)}else if(pmGestao(v.cargo))flG.push(x);else fl.push(x)}})})}
+  if(flS.length)A.push({id:'semPontoSaiu',g:'atencao',t:'Sem espelho por saída posterior ao mês',n:new Set(flS.map(x=>x.c)).size,u:'colaboradores',R:flS.reduce((s,x)=>s+x.sal,0),FL:flS,
+    d:'desligados depois do fim do mês: o espelho foi emitido após a saída e o AbsisRH só imprime quem está ativo na data da emissão — horas desses colaboradores ficam fora da visão',
+    rec:'Emitir o espelho de ponto logo no fechamento de cada mês (antes das saídas seguintes) e recarregar o mês em "Arquivos" para completar horas e R$.'});
+  if(flG.length)A.push({id:'semPontoGest',g:'atencao',t:'Cargos de gestão sem espelho de ponto',n:new Set(flG.map(x=>x.c)).size,u:'colaboradores',R:flG.reduce((s,x)=>s+x.sal,0),FL:flG,
+    d:'gerentes/subgerentes/diretores na folha e fora do espelho — cargo de confiança sem controle de jornada (CLT art. 62, II)',
+    rec:'Conferir se cada um tem a gratificação de função de no mínimo 40% do salário (CLT art. 62, parágrafo único) e poder de gestão de fato; sem isso, o cargo precisa de controle de ponto e gera risco de horas extras.'});
   if(fl.length)A.push({id:'semPonto',g:'alta',t:'Na folha e sem espelho de ponto',n:new Set(fl.map(x=>x.c)).size,u:'colaboradores',R:fl.reduce((s,x)=>s+x.sal,0),FL:fl,
-    d:pmN(fl.length)+' salário(s) pago(s) nos meses da visão para quem não aparece no espelho de ponto',
-    rec:'Confirmar se é cargo sem controle de jornada (gerência/diretoria — CLT art. 62, II, com gratificação de 40%), estagiário/aprendiz com ponto à parte ou afastado; os demais precisam de controle de ponto (CLT art. 74, § 2º). Pessoa sem ponto e sem justificativa = verificar se existe de fato.'});
+    d:pmN(fl.length)+' salário(s) pago(s) nos meses da visão para quem não aparece no espelho de ponto (já excluídos cargos de gestão e quem saiu depois do mês)',
+    rec:'Confirmar se é estagiário/aprendiz com ponto à parte, afastado ou sem cartão/relógio cadastrado no AbsisRH; os demais precisam de controle de ponto (CLT art. 74, § 2º). Pessoa sem ponto e sem justificativa = verificar se existe de fato.'});
   pmGroups();const ab=V.T.abs;const LJ=pmGL.filter(g=>g.T.prev>0&&g.T.pessoas>=3&&ab>0&&g.T.abs>=PM_AP.absX*ab);
   if(LJ.length)A.push({id:'lojaAbs',g:'atencao',t:'Lojas/setores com absenteísmo '+PM_AP.absX+'× acima da média',n:LJ.length,u:'lojas/setores',R:LJ.reduce((s,g)=>s+g.T.perdR,0),GL:LJ,
     d:'média geral '+pmP(ab)+' · '+LJ.slice(0,4).map(g=>g.k.replace(/<[^>]+>/g,'')+' '+pmP(g.T.abs)).join(' · '),
@@ -799,7 +811,7 @@ function pmReportDet(){
   const sec=(t,b)=>'<section><h2>'+t+'</h2>'+b+'</section>';
   const srt=f=>(a,b)=>f(b)-f(a);
   let b='';
-  b+=sec('Apontamentos de auditoria','<table><thead><tr><th>Gravidade</th><th>Achado</th><th>Qtd.</th><th>Impacto R$</th><th>Recomendação</th></tr></thead><tbody>'+(V.ap.length?V.ap.map(a=>'<tr><td class="l"><b style="color:'+GRAV[a.g][1]+'">'+GRAV[a.g][0]+'</b></td><td class="l"><b>'+a.t+'</b><br><span class="mut">'+a.d+'</span></td><td>'+pmN(a.n)+' '+a.u+'</td><td>'+(a.R?pmR(a.R):'—')+'</td><td class="l" style="white-space:normal;max-width:330px">'+a.rec+'</td></tr>').join(''):'<tr><td class="l" colspan="5">Nenhum apontamento nesta visão.</td></tr>')+'</tbody></table>'+V.ap.filter(a=>a.L&&a.L.length).map(a=>'<h3>'+a.t+' — colaboradores</h3>'+pmRepPeople([...a.L].sort((x,y)=>PSORT[a.m](y)-PSORT[a.m](x)),a.m,20)).join('')+(V.ap.find(a=>a.FL)?'<h3>Na folha e sem espelho de ponto</h3><table><thead><tr><th>Colaborador</th><th>Mês</th><th>Lotação</th><th>Cargo</th><th>Situação</th><th>Salário</th></tr></thead><tbody>'+V.ap.find(a=>a.FL).FL.slice(0,40).map(x=>'<tr><td class="l">'+pmEsc(x.nome)+' <span class="mut">'+pmEsc(x.c)+'</span></td><td>'+x.comp+'</td><td class="l">'+pmEsc(x.lot)+'</td><td class="l">'+pmEsc(x.cargo)+'</td><td>'+pmEsc(x.sit)+'</td><td>'+pmR2(x.sal)+'</td></tr>').join('')+'</tbody></table>':''));
+  b+=sec('Apontamentos de auditoria','<table><thead><tr><th>Gravidade</th><th>Achado</th><th>Qtd.</th><th>Impacto R$</th><th>Recomendação</th></tr></thead><tbody>'+(V.ap.length?V.ap.map(a=>'<tr><td class="l"><b style="color:'+GRAV[a.g][1]+'">'+GRAV[a.g][0]+'</b></td><td class="l"><b>'+a.t+'</b><br><span class="mut">'+a.d+'</span></td><td>'+pmN(a.n)+' '+a.u+'</td><td>'+(a.R?pmR(a.R):'—')+'</td><td class="l" style="white-space:normal;max-width:330px">'+a.rec+'</td></tr>').join(''):'<tr><td class="l" colspan="5">Nenhum apontamento nesta visão.</td></tr>')+'</tbody></table>'+V.ap.filter(a=>a.L&&a.L.length).map(a=>'<h3>'+a.t+' — colaboradores</h3>'+pmRepPeople([...a.L].sort((x,y)=>PSORT[a.m](y)-PSORT[a.m](x)),a.m,20)).join('')+V.ap.filter(a=>a.FL).map(a=>'<h3>'+a.t+'</h3><table><thead><tr><th>Colaborador</th><th>Mês</th><th>Lotação</th><th>Cargo</th><th>Situação</th><th>Salário</th></tr></thead><tbody>'+[...a.FL].sort((x,y)=>y.sal-x.sal).slice(0,40).map(x=>'<tr><td class="l">'+pmEsc(x.nome)+' <span class="mut">'+pmEsc(x.c)+'</span></td><td>'+x.comp+'</td><td class="l">'+pmEsc(x.lot)+'</td><td class="l">'+pmEsc(x.cargo)+'</td><td>'+pmEsc(x.sit)+'</td><td>'+pmR2(x.sal)+'</td></tr>').join('')+(a.FL.length>40?'<tr><td class="l mut" colspan="6">+ '+pmN(a.FL.length-40)+' linha(s) — lista completa no Excel</td></tr>':'')+'</tbody></table>').join(''));
   b+=sec('1 · Resumo do período',pmRepCards(pmCardDefs('geral'))+pmRepCards([pmCardDefs('banco')[1],pmCardDefs('banco')[2],pmCardDefs('banco')[4],pmCardDefs('atest')[2]]));
   {const NL=V.ppl.filter(PFILT.nsd).sort(srt(PSORT.nsd)),semF=pmFolha?V.rows.filter(r=>!pmFolha.has(r.competencia)).map(r=>r.rotulo):[];
    b+=sec('1A · Só tinham saldo negativo, o negativo aumentou e nada foi descontado','<p class="mut">'+PM_REGRA.nsd+(semF.length?' <b>Sem folha importada: '+semF.join(', ')+' ('+pmN(T.nsd.sf)+' pessoa(s) fora da conta).</b>':'')+'</p><p><b>'+pmN(T.nsd.p)+' colaborador(es) · '+pmH(T.nsd.h*60)+' a mais de negativo · '+pmR(T.nsd.R)+'</b></p>'+(NL.length?pmRepPeople(NL,'nsd',60):''))}
