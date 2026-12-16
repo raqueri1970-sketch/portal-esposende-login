@@ -52,8 +52,64 @@
       recomendacao: 'Conferir a situação real no DP e corrigir o cadastro.', responsavel: 'DP'},
     CRED_BAIXA_DUPLA: {titulo: 'Parcela do crediário baixada mais de uma vez', sev: 'media', certeza: 'indicio', base: 'Crediário',
       criterio: 'Cada parcela é baixada uma vez.', risco: 'Recebimento lançado em duplicidade escondendo parcela não paga.',
-      recomendacao: 'Conferir se foi pagamento parcial; senão, estornar a baixa duplicada.', responsavel: 'Crediário'},
+      recomendacao: 'Conferir se foi pagamento parcial; senão, estornar a baixa duplicada.', responsavel: 'Crediário', lado: true},
+    // ---- Cruzamentos da API nova do Sallamos (SAL_*), calculados no banco. Até 16/12/2026 eram descartados em silêncio pela tela. ----
+    SAL_DESCONTO_NAO_APROVEITADO: {titulo: 'Descontos de pontualidade não aproveitados', sev: 'alta', certeza: 'comprovado', base: 'Sallamos (API nova) · boletos × pagamentos',
+      criterio: 'Quando o fornecedor concede desconto por pagamento até o vencimento (habitual nos boletos dele), o pagamento em dia deve sair com o desconto.',
+      risco: 'Dinheiro perdido: pagou o valor cheio tendo direito ao desconto — custo direto no resultado.',
+      recomendacao: 'Pedir ao fornecedor o crédito do desconto não aplicado nas próximas faturas; configurar a remessa ao banco para pagar pelo valor com desconto; conferir quem gera os boletos sem desconto.',
+      responsavel: 'Financeiro / Tesouraria', desconto: true},
+    SAL_NF_PAGA_EM_DUPLICIDADE: {titulo: 'Mesma NF lançada e paga mais de uma vez', sev: 'alta', certeza: 'comprovado', base: 'Sallamos (API nova) · nº da NF',
+      criterio: 'Cada nota fiscal gera uma única obrigação de pagamento.', risco: 'Perda financeira direta igual ao valor pago a mais.',
+      recomendacao: 'Cobrar a devolução ou abater no próximo pagamento; cancelar o lançamento repetido e travar NF repetida no Sallamos.', responsavel: 'Financeiro', lado: true},
+    SAL_TITULO_EXCLUIDO_PAGO: {titulo: 'Título pago excluído do Sallamos — saída confirmada no extrato', sev: 'alta', certeza: 'comprovado', base: 'Sallamos (API nova) × extrato bancário',
+      criterio: 'Título pago não se exclui; o dinheiro saiu do banco e precisa continuar rastreável.', risco: 'Pagamento sem trilha: pode esconder desvio, troca de favorecido ou duplicidade.',
+      recomendacao: 'Pedir o log de exclusão ao Sallamos e o comprovante do PIX/TED; conferir quem recebeu.', responsavel: 'Financeiro + suporte Sallamos', sobre: 'R29'},
+    SAL_PIX_PARA_TERCEIRO: {titulo: 'PIX pago a terceiro (pessoa física) em nome de fornecedor', sev: 'alta', certeza: 'indicio', base: 'Sallamos (API nova) × extrato',
+      criterio: 'Pagamento vai para a conta do próprio fornecedor (mesmo CNPJ); pagar a terceiro exige autorização formal do fornecedor.',
+      risco: 'Desvio de pagamento: o fornecedor continua credor e a empresa paga duas vezes.', recomendacao: 'Pedir ao fornecedor a carta de autorização de pagamento a terceiro e a quitação; sem isso, bloquear novos PIX para esse favorecido.',
+      responsavel: 'Controladoria + Tesouraria', lado: true},
+    SAL_TITULO_PAGO_A_MAIOR: {titulo: 'Título pago acima do valor negociado', sev: 'alta', certeza: 'indicio', base: 'Sallamos (API nova)',
+      criterio: 'O valor pago deve ser igual ao do título, salvo juros/multa documentados.', risco: 'Pagamento indevido ou juros evitáveis.',
+      recomendacao: 'Separar juros/multa (com boleto que comprove) da diferença sem explicação (pedir devolução).', responsavel: 'Financeiro', sobre: 'R03', lado: true},
+    SAL_PARCELAS_ALEM_NEGOCIADO: {titulo: 'Compra com mais parcelas lançadas do que o negociado', sev: 'media', certeza: 'indicio', base: 'Sallamos (API nova) · pedido × parcelas',
+      criterio: 'A soma das parcelas lançadas não pode passar o valor da compra negociada.', risco: 'Pagar parcela a mais (duplicidade antes de acontecer).',
+      recomendacao: 'Bloquear as parcelas excedentes antes do vencimento e corrigir o lançamento.', responsavel: 'Financeiro', lado: true},
+    SAL_TROCA_CONTA_PAGAMENTO: {titulo: 'Dados bancários do título trocados antes do pagamento', sev: 'alta', certeza: 'indicio', base: 'Sallamos (API nova) · histórico do título',
+      criterio: 'Troca de conta de pagamento exige confirmação com o fornecedor por canal independente.', risco: 'Golpe da troca de conta / desvio para conta de terceiro.',
+      recomendacao: 'Confirmar por telefone com o fornecedor cada troca; exigir dupla aprovação para alterar dados bancários.', responsavel: 'Tesouraria', lado: true},
+    SAL_FORNECEDOR_E_FUNCIONARIO: {titulo: 'CPF de funcionário cadastrado como fornecedor (recebe por fora da folha)', sev: 'alta', certeza: 'comprovado', base: 'Cadastro RH × Sallamos (CPF)',
+      criterio: 'Funcionário recebe pela folha; pagamento pelo contas a pagar só como reembolso documentado.', risco: 'Remuneração por fora (sem encargos), conflito de interesse ou desvio.',
+      recomendacao: 'Comparar mês a mês com a folha (aba Funcionários · Folha × Por fora) e exigir o documento de cada pagamento.', responsavel: 'DP + Controladoria', funcionario: true},
+    SAL_CONTA_DE_FUNCIONARIO: {titulo: 'Fornecedor com conta/PIX no CPF de funcionário', sev: 'alta', certeza: 'indicio', base: 'Cadastro RH × dados bancários',
+      criterio: 'Conta de fornecedor não pode ser de funcionário.', risco: 'Desvio de pagamento para funcionário.',
+      recomendacao: 'Conferir a titularidade da conta e os pagamentos feitos; bloquear o cadastro até explicar.', responsavel: 'Controladoria', funcionario: true, lado: true},
+    SAL_DADOS_IGUAIS_COLABORADOR: {titulo: 'Fornecedor com os mesmos dados de contato de funcionário', sev: 'alta', certeza: 'indicio', base: 'Cadastro RH × cadastro de fornecedores',
+      criterio: 'Fornecedor independente não compartilha telefone/e-mail com funcionário.', risco: 'Empresa de fachada ligada a funcionário.',
+      recomendacao: 'Verificar o quadro societário e a prestação do serviço.', responsavel: 'Controladoria', funcionario: true, lado: true},
+    SAL_CONTA_COMPARTILHADA: {titulo: 'Mesma conta bancária em fornecedores diferentes', sev: 'media', certeza: 'indicio', base: 'Cadastro de fornecedores',
+      criterio: 'Cada fornecedor recebe na própria conta.', risco: 'Pagamentos de fornecedores diferentes indo para o mesmo bolso.',
+      recomendacao: 'Conferir a titularidade da conta e o vínculo entre os cadastros.', responsavel: 'Controladoria', lado: true},
+    SAL_PAGO_APOS_DESLIGAMENTO: {titulo: 'Pagamentos a ex-funcionários depois do desligamento (Sallamos)', sev: 'alta', certeza: 'comprovado', base: 'RH × Sallamos (CPF)',
+      criterio: 'Depois da rescisão, só verbas rescisórias.', risco: 'Pagamento sem causa.', recomendacao: 'Conferir no extrato e exigir o documento.', responsavel: 'Controladoria + DP',
+      duplica: 'PAGO_APOS_DESLIGAMENTO', funcionario: true},
   };
+  // Tipos que envolvem funcionário (entram na aba Funcionários · Folha × Por fora)
+  const TIPOS_FUNC = ['SALARIO_FORA_FOLHA', 'FUNC_CONTA_RISCO', 'PAGO_APOS_DESLIGAMENTO', 'REMOVIDO_FUNCIONARIO', 'CRED_RESCISAO_NAO_DESCONTADA', 'CRED_DESC_POS_SAIDA',
+    ...Object.keys(CRUZ).filter(k => CRUZ[k].funcionario)];
+  // Códigos de título citados na evidência de um cruzamento (para não contar duas vezes o que o motor já aponta)
+  function codigosDe(c) {
+    const ev = c && c.evidencia, out = new Set();
+    const pega = x => { if (x && typeof x === 'object') for (const k of ['codigo', 'compra']) if (x[k] != null && x[k] !== '') out.add(String(x[k])); };
+    if (Array.isArray(ev)) ev.forEach(pega); else if (ev) { pega(ev); (ev.parcelas || []).forEach(pega); }
+    return out;
+  }
+  // Cruzamentos repetidos entre a base antiga e a nova (mesmo CPF no mesmo tipo-irmão) saem da lista.
+  function semRepetidos(lista) {
+    const L = lista || [], por = {};
+    for (const c of L) (por[c.tipo] = por[c.tipo] || new Set()).add(String(c.cpf || c.pessoa));
+    return L.filter(c => { const g = CRUZ[c.tipo]; return !(g && g.duplica && por[g.duplica] && por[g.duplica].has(String(c.cpf || c.pessoa))); });
+  }
 
   // Grupos de achados a partir das regras do motor. A ordem aqui não importa: o resultado é ordenado por gravidade, certeza e valor.
   const GRUPOS = [
@@ -189,16 +245,31 @@
       recomendacao: 'Agenda de pagamentos com antecedência; relatório semanal de vencimentos; cobrar o motivo de cada atraso relevante.',
       responsavel: 'Financeiro / Tesouraria'});
     // Cruzamentos com RH / crediário (do banco)
+    // Códigos que o motor já aponta por regra (para descontar a sobreposição entre a base antiga e a nova)
+    const codRegra = {};
+    for (const o of oc) {
+      const s = codRegra[o.regra] = codRegra[o.regra] || new Set();
+      if (o.removido && o.removido.codigo != null) s.add(String(o.removido.codigo));
+      (o.titulos || []).forEach(i => T[i] && s.add(String(T[i].codigo)));
+    }
     const porTipo = {};
-    for (const c of opt.cruzamentos || []) (porTipo[c.tipo] = porTipo[c.tipo] || []).push(c);
+    for (const c of semRepetidos(opt.cruzamentos)) (porTipo[c.tipo] = porTipo[c.tipo] || []).push(c);
     for (const [tipo, lista] of Object.entries(porTipo)) {
-      const g = CRUZ[tipo]; if (!g) continue;
-      const sev = g.sev;
-      const ord = [...lista].sort((a, b) => Number(b.valor) - Number(a.valor)), v = r2(lista.reduce((s, c) => s + Number(c.valor || 0), 0));
-      out.push({k: 'X-' + tipo, cruzamento: tipo, titulo: g.titulo, sev, certeza: g.certeza, base: g.base, criterio: g.criterio, risco: g.risco, recomendacao: g.recomendacao, responsavel: g.responsavel,
-        n: lista.length, valor: v, abertos: lista.length, valorAberto: v, irregulares: 0, valorIrregular: 0, ocorrencias: [],
+      // Tipo novo que a tela ainda não conhece: vira apontamento genérico (nunca some em silêncio).
+      const g = CRUZ[tipo] || {titulo: 'Cruzamento ' + tipo.replace(/_/g, ' ').toLowerCase(), sev: lista.some(c => c.sev === 'alta') ? 'alta' : 'media',
+        certeza: lista.every(c => c.certeza === 'comprovado') ? 'comprovado' : 'indicio', base: 'Banco (fin_cruzamentos)', criterio: 'Ver o detalhe de cada caso.',
+        risco: 'A classificar.', recomendacao: 'Analisar os casos e classificar este tipo de cruzamento.', responsavel: 'Controladoria'};
+      const ord = [...lista].sort((a, b) => Number(b.valor) - Number(a.valor)), vBruto = r2(lista.reduce((s, c) => s + Number(c.valor || 0), 0));
+      // Sobreposição: caso cujo título já está numa ocorrência da regra-irmã do motor (ex.: excluído pago = R29) não soma de novo.
+      const ja = g.sobre ? codRegra[g.sobre] || new Set() : null;
+      const sobrepostos = ja ? lista.filter(c => [...codigosDe(c)].some(k => ja.has(k))) : [];
+      const vSobre = r2(sobrepostos.reduce((s, c) => s + Number(c.valor || 0), 0)), v = r2(vBruto - vSobre);
+      out.push({k: 'X-' + tipo, cruzamento: tipo, titulo: g.titulo, sev: g.sev, certeza: g.certeza, base: g.base, criterio: g.criterio, risco: g.risco, recomendacao: g.recomendacao, responsavel: g.responsavel,
+        desconto: !!g.desconto, funcionario: !!g.funcionario || TIPOS_FUNC.includes(tipo),
+        n: lista.length, valor: v, valorBruto: vBruto, valorSobreposto: vSobre, nSobrepostos: sobrepostos.length, sobre: g.sobre || '',
+        abertos: lista.length, valorAberto: v, irregulares: 0, valorIrregular: 0, ocorrencias: [],
         exemplos: ord.slice(0, 5).map(c => ({regra: 'Cruzamento', fornecedor: c.pessoa, detalhe: c.detalhe, impacto: Number(c.valor), sev: c.sev})),
-        condicao: `${lista.length} caso(s) somando ${brl(v)} (${g.base}).`});
+        condicao: `${lista.length} caso(s) somando ${brl(vBruto)} (${g.base}).` + (sobrepostos.length ? ` ${sobrepostos.length} caso(s) (${brl(vSobre)}) já estão em outro apontamento (regra ${g.sobre}) e não são somados de novo no total.` : '')});
     }
     // Qualidade da base
     const Q = qualidade(T), qRuins = Q.filter(q => q.n);
@@ -238,6 +309,6 @@
 
   function brl(v) { return Number(v || 0).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'}); }
 
-  const api = {gerar, qualidade, GRUPOS, CERTEZA, CRUZ};
+  const api = {gerar, qualidade, GRUPOS, CERTEZA, CRUZ, TIPOS_FUNC, semRepetidos, codigosDe};
   if (typeof module === 'object' && module.exports) module.exports = api; else raiz.FinApont = api;
 })(typeof self !== 'undefined' ? self : this);
