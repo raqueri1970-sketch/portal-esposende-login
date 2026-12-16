@@ -226,3 +226,16 @@ Todos precisam terminar em "Todos os testes passaram" / só linhas `ok:` antes d
   - o detalhe do card "Acréscimos em pagamentos atrasados" do painel;
   - a aba "Desconto perdido atraso" do Excel.
 - O "Custo financeiro evitável" soma: desconto perdido em dia + desconto perdido por atraso + acréscimos por atraso.
+
+### Auditoria dos cruzamentos: Aprovado / Reprovado (16/12/2026)
+- Na aba **🔗 Cruzamentos**, cada caso tem os botões **✔ Aprovar**, **✖ Reprovar** e **↺ Desfazer**. Os mesmos botões ficam no detalhe do caso.
+- **O motivo é obrigatório.** Há motivos prontos, de um clique.
+- A decisão fica gravada em `fin_analises`, com quem decidiu e quando no `fin_analises_historico`, a mesma trilha das ocorrências:
+  - Aprovado é gravado como `justificada`;
+  - Reprovado é gravado como `irregular`;
+  - a chave é `CRZ|tipo|CPF-ou-pessoa|título/compra/contato`. O id do cruzamento muda a cada recálculo e por isso não pode ser a chave.
+- A barra **⏳ Pendentes · ✔ Aprovados · ✖ Reprovados · Todos** escolhe o que aparece nos cards, na lista, no PDF e no Excel. O padrão é Pendentes.
+- **Aprovado** sai dos cards, da fila, dos apontamentos e de "Descontos não aproveitados".
+- **Reprovado** sai da fila e continua nos apontamentos como irregular confirmado.
+- Se o valor do caso **aumentar** depois da decisão (por exemplo, novos pagamentos), ele volta para Pendentes com o aviso "↻ valor mudou".
+- Correção: o botão "Corrigida" das ocorrências gravava `corrigida`, que o banco recusa. Agora grava `resolvida`, e a tela continua mostrando "Corrigida".
