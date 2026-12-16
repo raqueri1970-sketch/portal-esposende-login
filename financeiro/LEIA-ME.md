@@ -193,3 +193,28 @@ node teste_api_nova.js        # R26–R29 (API nova e títulos que sumiram)
 node teste_apontamentos.js    # apontamentos, parecer, cruzamentos e busca em linguagem natural
 ```
 Todos precisam terminar em "Todos os testes passaram" / só linhas `ok:` antes de publicar.
+
+## Acréscimos de 16/12/2026 (`extras.js`)
+
+- **✅ Conferência dos números** (Painel): cada card recalculado por outro caminho. Lançado = pago + em aberto + renegociado + saldo de
+  títulos "Pago" baixados a menor + cancelados (± diferença parcela × pago + saldo); em aberto separado em dívida lançada × "Previsto";
+  vencido do card × status "Vencido"; gráficos × totais; cada apontamento = soma dos casos; títulos pagos excluídos × extrato
+  (avisa quando o título reapareceu com outro código/fornecedor); cruzamentos do banco × mostrados. PDF próprio e aba no Excel.
+- **Correção:** o detalhe do card "Dinheiro em risco" deixava R26 e R29 de fora e não fechava com o card (agora `riscoOcs()` é a
+  única definição). "Total pago" e "Em aberto" usam no detalhe o mesmo filtro do card.
+- **Cruzamentos `SAL_*`** (API nova, calculados no banco) eram descartados em silêncio pela tela: agora todos viram apontamento
+  (`apontamentos.js`, `CRUZ`). Tipo desconhecido vira apontamento genérico. Repetidos entre a base antiga e a nova (mesmo CPF)
+  contam uma vez; valor já apontado por regra do motor (`sobre`: R29, R03) aparece como "já somado em outro AP" e não soma de novo.
+- **🏷 Descontos não aproveitados** (aba e card): `SAL_DESCONTO_NAO_APROVEITADO` — parcelas pagas em dia pelo valor cheio de
+  fornecedor que dá desconto de pontualidade habitual. Comprovado no dado (boleto × pago).
+- **👥 Funcionários · Folha × Por fora** (aba e card): para cada pessoa do RH que recebeu pelo contas a pagar, mês a mês, duas
+  colunas lado a lado — líquido da folha (`rh_folhas_competencias`, mesmo hash de CPF do módulo RH) e o que saiu por fora
+  (cruzamentos + títulos do Sallamo com o nome completo único da folha). ⚠ = folha e por fora salarial no mesmo mês, ou pagamento
+  depois do desligamento. Sem acesso de RH, a coluna da folha avisa e o resto funciona.
+- **Lado a lado**: casos de duplicidade/repetição (apontamentos DUP, R26, R02, R24, R03 e cruzamentos marcados `lado`) mostram os
+  registros em colunas (verde = igual, amarelo = diferente).
+- **Imprimir / PDF / Excel em qualquer situação**: botão em todo detalhe (modal), "🖨 Imprimir tela" e "⬇ Excel da tela" na barra
+  de abas (imprime exatamente o que está na tela, com busca e filtros), e o PDF da busca inclui apontamentos, funcionários,
+  ocorrências e cruzamentos encontrados. Todos os relatórios com a logo da Esposende (`logo-esposende.jpg`).
+- **Busca inteligente**: também procura apontamentos, funcionários e tipos de cruzamento, com sinônimos ("duas vezes", "não usado",
+  "funcionário", "por fora") e sugestões clicáveis.
