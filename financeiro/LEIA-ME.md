@@ -218,3 +218,11 @@ Todos precisam terminar em "Todos os testes passaram" / só linhas `ok:` antes d
   ocorrências e cruzamentos encontrados. Todos os relatórios com a logo da Esposende (`logo-esposende.jpg`).
 - **Busca inteligente**: também procura apontamentos, funcionários e tipos de cruzamento, com sinônimos ("duas vezes", "não usado",
   "funcionário", "por fora") e sugestões clicáveis.
+
+### Descontos pagos com atraso (16/12/2026)
+- "Descontos não aproveitados" mostra só as parcelas pagas **em dia** pelo valor cheio (`quando = "em dia"`). O valor bate com o do cruzamento.
+- As parcelas pagas **com atraso** a fornecedor que dá desconto de pontualidade saem desse relatório e passam para:
+  - **Juros e Atrasos** (`juros.html`), no quadro "Desconto de pontualidade perdido por pagar com atraso", filtrado pela data do pagamento;
+  - o detalhe do card "Acréscimos em pagamentos atrasados" do painel;
+  - a aba "Desconto perdido atraso" do Excel.
+- O "Custo financeiro evitável" soma: desconto perdido em dia + desconto perdido por atraso + acréscimos por atraso.

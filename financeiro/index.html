@@ -130,7 +130,7 @@ table.cmp td.k{color:var(--mut);font-weight:600;white-space:nowrap}
       <button class="btn" onclick="exportar()" id="bExp" disabled>⬇ Excel</button>
       <button class="btn" onclick="abrirRelatorio()" id="bRel" disabled>🖨 Relatórios PDF</button>
       <a class="btn b-warn" href="revisao.html" title="Abrir casos financeiros que precisam de conferência">📥 Caixa de Revisão</a>
-      <a class="btn b-pri" href="juros.html" title="Buscar juros, multas e pagamentos em atraso por período">🔎 Juros e Atrasos</a>
+      <a class="btn b-pri" href="juros.html?v=20261216-1" title="Buscar juros, multas e pagamentos em atraso por período">🔎 Juros e Atrasos</a>
       <button class="btn" onclick="sair()">Sair</button>
     </div>
   </div>
@@ -445,7 +445,7 @@ window.smartCard = tipo => {
     }).filter(x=>x.c>0);
     const total=x.reduce((s,x)=>s+x.c,0);
     const tb=`<div class="tw" style="margin-top:12px;max-height:520px;overflow:auto"><table><tr><th>Fornecedor</th><th>Título</th><th>Vencimento</th><th>Pagamento</th><th class="num">Principal</th><th class="num">Pago</th><th class="num">Custo</th><th>Origem</th></tr>${x.map(x=>`<tr><td>${esc(x.t.fornecedor)}</td><td>${esc(x.t.codigo)}</td><td>${dBRa(x.t.vencimento)}</td><td>${dBRa(x.t.pagamento)}</td><td class="num">${brl(x.t.valorParcela)}</td><td class="num">${brl(x.t.valorPago)}</td><td class="num"><b>${brl(x.c)}</b></td><td>${esc(x.origem)}</td></tr>`).join('')}<tr class="tot"><td colspan="6">TOTAL · ${n0(x.length)} título(s)</td><td class="num">${brl(total)}</td><td></td></tr></table></div>`;
-    return abrirSmart('Acréscimos em pagamentos atrasados',`Mostra juros/multa quando o Sallamo informa esses campos; caso contrário, mostra apenas o acréscimo detectado em pagamento após o vencimento, sem classificá-lo automaticamente como juros. Total detalhado: <b>${brl(total)}</b>.`,tb);
+    return abrirSmart('Acréscimos em pagamentos atrasados',`Mostra juros/multa quando o Sallamo informa esses campos; caso contrário, mostra apenas o acréscimo detectado em pagamento após o vencimento, sem classificá-lo automaticamente como juros. Total detalhado: <b>${brl(total)}</b>.${DSC.atraso&&DSC.atraso.length?` Além disso, <b>${brl(DSC.atrasoValor)}</b> de desconto de pontualidade perdido em ${n0(DSC.atraso.length)} parcela(s) pagas com atraso (quadro abaixo).`:''}`,tb+tabelaDescontoAtraso());
   }
   if(tipo==='alta') { const g=oc.filter(o=>o.sev==='alta'); return abrirSmart('Ocorrências de alta gravidade',`${n0(g.length)} ocorrência(s) classificadas como alta.`,tabelaOcSmart(g)); }
   if(tipo==='risco') { const g=riscoOcs(); return abrirSmart('Dinheiro em risco',`Mesma regra do card: duplicidade (R01, Agente R23, extrato R26), pago a maior (R03), fracionamento (R08) e títulos PAGOS que sumiram do Sallamo (R29). Duplicidade de baixa confiança fica fora. Total: <b>${brl(g.reduce((s,o)=>s+o.impacto,0))}</b>.`,tabelaOcSmart(g)+resumoMiniRegra(g)); }
@@ -1633,6 +1633,9 @@ async function exportar() {
     Explicação: String(l.explica).replace(/<[^>]+>/g, '')}))), 'Conferência');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...DSC.lista.flatMap(c => parcelasDesc(c).map(x => ({Fornecedor: c.pessoa, NF: x.nf, Compra: x.compra, Parcela: x.parcela, Vencimento: x.vencimento, 'Pago em': x.pago_em, Quando: x.quando,
     Boleto: Number(x.boleto), Pago: Number(x.pago), 'Desconto não aproveitado': Number(x.desconto_esperado)}))), {Fornecedor: 'TOTAL', 'Desconto não aproveitado': DSC.valor}]), 'Descontos não aproveitados');
+  if (DSC.atraso.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...DSC.atraso.map(x => ({Fornecedor: x.fornecedor, NF: x.nf, Compra: x.compra, Parcela: x.parcela, Vencimento: x.vencimento, 'Pago em': x.pago_em,
+    Boleto: Number(x.boleto), Pago: Number(x.pago), Acréscimo: r2(Math.max(0, Number(x.pago || 0) - Number(x.boleto || 0))), 'Desconto perdido por atraso': Number(x.desconto_esperado)})),
+    {Fornecedor: 'TOTAL', Acréscimo: DSC.atrasoAcrescimo, 'Desconto perdido por atraso': DSC.atrasoValor}]), 'Desconto perdido atraso');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...FUNCS().map(p => ({Pessoa: p.nome, Situação: p.sit, 'Pago pela folha (líquido)': p.folha ? p.folhaTot : null, 'Pago por fora': p.porFora, 'Meses com os dois': p.ambos, Alertas: p.alertas})),
     {Pessoa: 'TOTAL', 'Pago pela folha (líquido)': r2(FUNCS().reduce((s, p) => s + p.folhaTot, 0)), 'Pago por fora': r2(FUNCS().reduce((s, p) => s + p.porFora, 0))}]), 'Folha x Por fora');
   XLSX.writeFile(wb, `auditoria_financeira_${$('fDe').value}_a_${$('fAte').value}.xlsx`);
@@ -1652,6 +1655,6 @@ window.excelBusca = async () => {
   if (s.data && s.data.session) entrou(); else mostrarLogin();
 })();
 </script>
-<script src="extras.js?v=20261216-2"></script>
+<script src="extras.js?v=20261216-3"></script>
 </body>
 </html>
