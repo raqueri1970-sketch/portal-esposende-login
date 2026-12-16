@@ -258,7 +258,7 @@ async function carregarAnalises() {
 }
 function analisar() {
   R = A.analisar(DADOS, {...CFG, removidos: REMOV.lista});
-  R.ocorrencias.forEach((o, n) => { o.n = n; o.sit = ANAL[o.id] ? ANAL[o.id].situacao : 'pendente'; });
+  R.ocorrencias.forEach((o, n) => { o.n = n; o.sit = ANAL[o.id] ? (ANAL[o.id].situacao === 'resolvida' ? 'corrigida' : ANAL[o.id].situacao) : 'pendente'; });
   NOMES = [...new Set(R.titulos.map(t => t.fornecedor))]; NIDX = new Map(NOMES.map((f, i) => [f, i]));
   mapaOcorrenciasPorTitulo();
   gerarApontamentos();
@@ -270,7 +270,7 @@ function analisar() {
 function render() {
   const pend = R.ocorrencias.filter(o => o.sit === 'pendente' || o.sit === 'em_analise').length;
   const dup = R.ocorrencias.filter(o => o.dup && (o.sit === 'pendente' || o.sit === 'em_analise') && o.sev !== 'baixa').length;
-  const abas = [['painel', 'Painel'], ['apontamentos', '📋 Apontamentos', APT.apontamentos.filter(a => a.sev === 'alta').length], ['cruzamentos', '🔗 Cruzamentos RH/Crediário', CRZ.lista ? CRZ.lista.length : null], ['duplicidade', '🕵️ Agente de Duplicidade', dup], ['comprovantes', '🧾 Duplicidade nos comprovantes', DC ? DC.filter(c => c.nivel === 'PAGO_A_MAIS' && c.situacao === 'a conferir no extrato').length : null], ['ocorrencias', 'Caixa de divergências', pend], ['fornecedores', 'Risco por fornecedor', R.riscoFornecedor.length], ['funcionarios', '👥 Funcionários · Folha × Por fora', FUNCS().length], ['descnaoaprov', '🏷 Descontos não aproveitados', DSC.n], ['despesas', '💸 Despesas'], ['descontos', '🏷 Descontos e observações', R.ocorrencias.filter(o => o.regra === 'R20' || o.regra === 'R22').length], ['centros', 'Centros de custo'], ['busca', '🔎 Busca de títulos']];
+  const abas = [['painel', 'Painel'], ['apontamentos', '📋 Apontamentos', APT.apontamentos.filter(a => a.sev === 'alta').length], ['cruzamentos', '🔗 Cruzamentos RH/Crediário', CRZ.lista ? contaRevisao(CRZ.lista).pend : null], ['duplicidade', '🕵️ Agente de Duplicidade', dup], ['comprovantes', '🧾 Duplicidade nos comprovantes', DC ? DC.filter(c => c.nivel === 'PAGO_A_MAIS' && c.situacao === 'a conferir no extrato').length : null], ['ocorrencias', 'Caixa de divergências', pend], ['fornecedores', 'Risco por fornecedor', R.riscoFornecedor.length], ['funcionarios', '👥 Funcionários · Folha × Por fora', FUNCS().length], ['descnaoaprov', '🏷 Descontos não aproveitados', DSC.n], ['despesas', '💸 Despesas'], ['descontos', '🏷 Descontos e observações', R.ocorrencias.filter(o => o.regra === 'R20' || o.regra === 'R22').length], ['centros', 'Centros de custo'], ['busca', '🔎 Busca de títulos']];
   $('tabs').innerHTML = abas.map(([k, t, c]) => `<button class="${ABA === k ? 'on' : ''}" onclick="aba('${k}')">${t}${c != null ? `<span class="cnt">${n0(c)}</span>` : ''}</button>`).join('')
     + `<span style="flex:1"></span><button title="Imprimir ou salvar em PDF exatamente o que está na tela (com a busca e os filtros atuais)" onclick="imprimirTela()">🖨 Imprimir tela</button><button title="Baixar as tabelas desta tela em Excel" onclick="excelTela()">⬇ Excel da tela</button>`;
   ({painel, apontamentos: apontamentosAba, funcionarios: funcionariosAba, descnaoaprov: descontosNaoAprovAba, cruzamentos: cruzamentosAba, duplicidade: duplicidadeAba, comprovantes: comprovantesAba, ocorrencias, fornecedores, despesas: despesasAba, descontos: descontosAba, centros, busca, regras})[ABA]();
@@ -698,7 +698,7 @@ window.abrir = async n => {
     ${o.benford ? (() => { const sub = o.titulos.filter(i => A.primeiroDigito(R.titulos[i].valorPago) === o.benford.pior.d); return `<h2>Pagamentos que começam com ${o.benford.pior.d} (${n0(sub.length)})</h2>${tabTitulos(sub)}`; })() : ''}
     ${o.removido ? removidoHTML(o.removido) : `<h2>Títulos envolvidos (${n0(o.titulos.length)})</h2>${tabTitulos(o.titulos)}`}
     <h2>Análise do auditor</h2>
-    <div class="sit">${['em_analise', 'justificada', 'irregular', 'corrigida'].map(s => `<button class="btn ${s === 'irregular' ? 'b-bad' : s === 'justificada' ? 'b-ok' : s === 'corrigida' ? 'b-pri' : 'b-warn'} ${a.situacao === s ? 'on' : ''}" onclick="salvar(${n},'${s}')">${SIT[s]}</button>`).join('')}</div>
+    <div class="sit">${['em_analise', 'justificada', 'irregular', 'corrigida'].map(s => `<button class="btn ${s === 'irregular' ? 'b-bad' : s === 'justificada' ? 'b-ok' : s === 'corrigida' ? 'b-pri' : 'b-warn'} ${o.sit === s ? 'on' : ''}" onclick="salvar(${n},'${s}')">${SIT[s]}</button>`).join('')}</div>
     <label class="small">Comentário / justificativa / providência</label>
     <textarea id="aCom" placeholder="Ex.: NF 1234 conferida, rateio entre lojas · ou · solicitado estorno ao fornecedor em 16/10">${esc(a.comentario || '')}</textarea>
     ${a.atualizado_por ? `<div class="small mut">Última análise: ${esc(a.atualizado_por)} em ${new Date(a.atualizado_em).toLocaleString('pt-BR')}</div>` : ''}
@@ -712,7 +712,7 @@ window.salvar = async (n, situacao) => {
   const o = R.ocorrencias[n], id = o.id;
   const comentario = $('aCom').value.trim();
   if ((situacao === 'justificada' || situacao === 'irregular') && !comentario) return toast('Escreva o comentário: a justificativa/evidência é obrigatória.');
-  const {data, error} = await sb.from('fin_analises').upsert({ocorrencia_id: id, regra: o.regra, situacao, comentario, fornecedor: o.fornecedor.slice(0, 300), valor: o.impacto, detalhe: o.detalhe.slice(0, 1000)}).select().single();
+  const {data, error} = await sb.from('fin_analises').upsert({ocorrencia_id: id, regra: o.regra, situacao: situacao === 'corrigida' ? 'resolvida' : situacao, comentario, fornecedor: o.fornecedor.slice(0, 300), valor: o.impacto, detalhe: o.detalhe.slice(0, 1000)}).select().single();
   if (error) return toast('Erro ao salvar: ' + error.message);
   ANAL[id] = data; o.sit = situacao;
   toast('Análise registrada.'); fechar(); render();
@@ -1119,7 +1119,7 @@ async function carregarCruzamentos() {
   } catch (e) { return {lista: null, erro: e.message || String(e)}; }
 }
 function gerarApontamentos() {
-  APT = AP.gerar(R, {desde: '21/10/2026', cruzamentos: CRZ.lista || undefined});
+  APT = AP.gerar(R, {desde: '21/10/2026', cruzamentos: crzParaApontar() || undefined});
   calcularDescontos(); _funcs = null;
 }
 function parecerHTML(compacto) {
@@ -1173,26 +1173,27 @@ window.verApontamento = cod => {
 let CZ = {tipo: '', q: ''};
 function cruzFiltrados() {
   const ws = semAc(CZ.q).split(/\s+/).filter(w => w.length > 1);
-  return (CRZ.lista || []).filter(c => (!CZ.tipo || c.tipo === CZ.tipo) && (!ws.length || ws.every(w => semAc(`${c.pessoa} ${c.cpf} ${c.detalhe} ${c.situacao} ${(AP.CRUZ[c.tipo] || {}).titulo}`).includes(w))));
+  return filtroRevisao(CRZ.lista || []).filter(c => (!CZ.tipo || c.tipo === CZ.tipo) && (!ws.length || ws.every(w => semAc(`${c.pessoa} ${c.cpf} ${c.detalhe} ${c.situacao} ${(AP.CRUZ[c.tipo] || {}).titulo}`).includes(w))));
 }
 const semAc = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
 function cruzamentosAba() {
   if (!CRZ.lista) { $('corpo').innerHTML = `<div class="aviso"><b>Os cruzamentos com RH/crediário não carregaram.</b> ${esc(CRZ.erro)}</div>`; return; }
   const L = cruzFiltrados(), tot = L.reduce((s, c) => s + Number(c.valor), 0);
-  const tipos = Object.keys(AP.CRUZ).map(k => ({k, g: AP.CRUZ[k], l: CRZ.lista.filter(c => c.tipo === k)}));
+  const tipos = Object.keys(AP.CRUZ).map(k => { const todos = CRZ.lista.filter(c => c.tipo === k), r = contaRevisao(todos); return {k, g: AP.CRUZ[k], l: filtroRevisao(todos), r}; });
   $('corpo').innerHTML = `<h2>Cruzamentos com as bases do Portal · RH, folha, desligados, crediário</h2>
   <div class="explica"><b>O que é cruzado.</b> Fornecedores e pagamentos do Sallamo × cadastro de funcionários e desligados (nome completo, só quando o nome pertence a um único CPF — homônimos ficam de fora) e, no crediário, por <b>CPF</b> (certeza total).
    <b>Crediário:</b> no desligamento todo o saldo tem de ser descontado na rescisão. As baixas que aparecem nos meses seguintes são <b>automáticas no vencimento</b> e não provam cobrança — a prova usada é o desconto "Compra Loja" na folha/rescisão do mês da saída. Recalculado de hora em hora.</div>
   <div class="grid" style="margin-top:12px">${tipos.map(t => `<div class="card kpi ${CZ.tipo === t.k ? 'k-pur' : t.l.length ? (t.g.sev === 'alta' ? 'k-bad' : 'k-warn') : 'k-ok'}" onclick="CZ.tipo=CZ.tipo==='${t.k}'?'':'${t.k}';render()">
-    <div class="l">${esc(t.g.titulo)}</div><div class="v">${n0(t.l.length)}</div><div class="n">${brl(t.l.reduce((s, c) => s + Number(c.valor), 0))} · ${esc(AP.CERTEZA[t.g.certeza])}</div></div>`).join('')}</div>
+    <div class="l">${esc(t.g.titulo)}</div><div class="v">${n0(t.l.length)}</div><div class="n">${brl(t.l.reduce((s, c) => s + Number(c.valor), 0))} · ${esc(AP.CERTEZA[t.g.certeza])}</div>${t.r.aprov || t.r.reprov ? `<div class="n small">✔ ${n0(t.r.aprov)} aprovado(s) · ✖ ${n0(t.r.reprov)} reprovado(s)</div>` : ''}</div>`).join('')}</div>
+  ${barraRevisao()}
   <div class="filtros"><input type="search" id="busca-CZ" placeholder="Filtrar por nome, CPF, conta, situação…" value="${esc(CZ.q)}" oninput="CZ.q=this.value;buscaDigitada('CZ')">
     ${CZ.tipo ? `<button class="btn" onclick="CZ.tipo='';render()">✕ ${esc(AP.CRUZ[CZ.tipo].titulo)}</button>` : ''}
     <button class="btn" onclick="relatorioCruzamentos()">🖨 PDF</button><button class="btn" onclick="excelCruzamentos()">⬇ Excel</button></div>
   ${CZ.tipo ? `<div class="card small" style="margin-bottom:10px"><b>Critério:</b> ${esc(AP.CRUZ[CZ.tipo].criterio)}<br><b>Recomendação:</b> ${esc(AP.CRUZ[CZ.tipo].recomendacao)}</div>` : ''}
-  <div class="tw"><table><tr><th>Cruzamento</th><th>Gravidade</th><th>Pessoa</th><th>Situação</th><th>Saída</th><th>O que foi encontrado</th><th class="num">Valor</th></tr>
+  <div class="tw"><table><tr><th>Cruzamento</th><th>Gravidade</th><th>Pessoa</th><th>Situação</th><th>Saída</th><th>O que foi encontrado</th><th class="num">Valor</th><th>Auditoria</th></tr>
     ${L.map(c => `<tr class="clic" onclick="verCruzamento(${c.id})"><td class="small">${esc((AP.CRUZ[c.tipo] || {}).titulo || c.tipo)}<br>${certChip(c.certeza)}</td><td>${sevChip(c.sev)}</td><td><b>${esc(c.pessoa)}</b>${c.cpf ? `<br><span class="small mut">CPF ${esc(mascCPF(c.cpf))}</span>` : ''}</td>
-      <td class="small">${esc(c.situacao || '')}</td><td class="small">${c.saida ? dBRa(c.saida) : ''}</td><td class="small">${esc(c.detalhe)}</td><td class="num b">${brl(c.valor)}</td></tr>`).join('') || '<tr><td colspan="7" class="mut" style="text-align:center;padding:24px">Nenhum caso.</td></tr>'}
-    ${L.length ? `<tr class="tot"><td colspan="6">TOTAL (${n0(L.length)} casos)</td><td class="num">${brl(tot)}</td></tr>` : ''}</table></div>`;
+      <td class="small">${esc(c.situacao || '')}</td><td class="small">${c.saida ? dBRa(c.saida) : ''}</td><td class="small">${esc(c.detalhe)}</td><td class="num b">${brl(c.valor)}</td><td>${botoesRev(c)}</td></tr>`).join('') || `<tr><td colspan="8" class="mut" style="text-align:center;padding:24px">${RV.ver === 'pend' && (CRZ.lista || []).length ? '✓ Nenhum caso pendente — todos revisados.' : 'Nenhum caso.'}</td></tr>`}
+    ${L.length ? `<tr class="tot"><td colspan="6">TOTAL (${n0(L.length)} casos)</td><td class="num">${brl(tot)}</td><td></td></tr>` : ''}</table></div>`;
 }
 const mascCPF = c => String(c || '').replace(/\D/g, '').replace(/^(\d{3})\d{3}\d{3}(\d{2})$/, '$1.***.***-$2');
 window.verCruzamento = id => {
@@ -1206,14 +1207,16 @@ window.verCruzamento = id => {
     `${!Array.isArray(ev) && ev.devido != null ? `<div class="grid" style="margin-top:12px">${kpi('Devido na saída', brl(ev.devido), `${n0(linhas.length)} parcela(s)`, 'k-warn')}${kpi('Descontado na rescisão', brl(ev.descontado_rescisao), 'evento Compra Loja no mês da saída', 'k-ok')}${kpi('Faltou descontar', brl(c.valor), ev.readmitido ? 'readmitido' : 'cobrar do ex-funcionário', 'k-bad')}</div>` : ''}
     <div class="explica"><b>Critério.</b> ${esc(g.criterio || '')}<br><b>Recomendação.</b> ${esc(g.recomendacao || '')}<br><b>Responsável.</b> ${esc(g.responsavel || '')}</div>
     ${(g.lado || Array.isArray(ev) && ev.length >= 2 && ev.length <= 8 && !g.desconto) && (Array.isArray(ev) ? ev : [ev]).length ? `<h2>Lado a lado · verde = igual, amarelo = diferente</h2>${ladoALado(Array.isArray(ev) ? ev : [ev])}` : ''}
-    ${linhas.length ? `<div class="tw" style="margin-top:12px;max-height:420px;overflow:auto"><table><tr>${cols.map(k => `<th>${esc(k.replace(/_/g, ' '))}</th>`).join('')}</tr>${linhas.map(l => `<tr>${cols.map(k => `<td class="${/valor|pago$|boleto|desconto/.test(k) ? 'num' : 'small'}">${fmt(k, l[k])}</td>`).join('')}</tr>`).join('')}</table></div>` : ''}`);
+    ${linhas.length ? `<div class="tw" style="margin-top:12px;max-height:420px;overflow:auto"><table><tr>${cols.map(k => `<th>${esc(k.replace(/_/g, ' '))}</th>`).join('')}</tr>${linhas.map(l => `<tr>${cols.map(k => `<td class="${/valor|pago$|boleto|desconto/.test(k) ? 'num' : 'small'}">${fmt(k, l[k])}</td>`).join('')}</tr>`).join('')}</table></div>` : ''}
+    ${painelDecisaoCrz(c)}`);
+  historicoCrz(c);
 };
 
 // ---------- RELATÓRIO DE AUDITORIA (formal) + EXCEL DO PLANO DE AÇÃO ----------
 function cruzRel(L) {
-  return `<table><tr><th>Cruzamento</th><th>Grav.</th><th>Pessoa</th><th>Situação</th><th>Saída</th><th>O que foi encontrado</th><th class="n">Valor</th></tr>
-    ${L.map(c => `<tr><td>${esc((AP.CRUZ[c.tipo] || {}).titulo || c.tipo)}<br><i>${esc(AP.CERTEZA[c.certeza] || '')}</i></td><td>${gChip(c.sev)}</td><td><b>${esc(c.pessoa)}</b>${c.cpf ? '<br>CPF ' + esc(mascCPF(c.cpf)) : ''}</td><td>${esc(c.situacao || '')}</td><td>${c.saida ? dBRa(c.saida) : ''}</td><td>${esc(c.detalhe)}</td><td class="n"><b>${brl(c.valor)}</b></td></tr>`).join('')}
-    <tr class="tot"><td colspan="6">TOTAL (${n0(L.length)} casos)</td><td class="n">${brl(L.reduce((s, c) => s + Number(c.valor), 0))}</td></tr></table>`;
+  return `<table><tr><th>Cruzamento</th><th>Grav.</th><th>Pessoa</th><th>Situação</th><th>Saída</th><th>O que foi encontrado</th><th class="n">Valor</th><th>Auditoria</th></tr>
+    ${L.map(c => `<tr><td>${esc((AP.CRUZ[c.tipo] || {}).titulo || c.tipo)}<br><i>${esc(AP.CERTEZA[c.certeza] || '')}</i></td><td>${gChip(c.sev)}</td><td><b>${esc(c.pessoa)}</b>${c.cpf ? '<br>CPF ' + esc(mascCPF(c.cpf)) : ''}</td><td>${esc(c.situacao || '')}</td><td>${c.saida ? dBRa(c.saida) : ''}</td><td>${esc(c.detalhe)}</td><td class="n"><b>${brl(c.valor)}</b></td><td>${({justificada: 'Aprovado', irregular: 'Reprovado'})[crzSit(c)] || 'Pendente'}${(revisaoCrz(c) || {a: {}}).a.comentario && crzSit(c) !== 'pendente' ? '<br><i>' + esc(revisaoCrz(c).a.comentario) + '</i>' : ''}</td></tr>`).join('')}
+    <tr class="tot"><td colspan="6">TOTAL (${n0(L.length)} casos)</td><td class="n">${brl(L.reduce((s, c) => s + Number(c.valor), 0))}</td><td></td></tr></table>`;
 }
 window.relatorioAuditoria = () => {
   const P = APT.parecer, L = APT.apontamentos;
@@ -1241,7 +1244,7 @@ window.relatorioAuditoria = () => {
 };
 window.relatorioCruzamentos = () => {
   const L = cruzFiltrados(); if (!L.length) return toast('Nenhum caso para imprimir.');
-  imprimirHTML('Cruzamentos · RH, folha e crediário' + (CZ.tipo ? ' · ' + AP.CRUZ[CZ.tipo].titulo : ''),
+  imprimirHTML('Cruzamentos · RH, folha e crediário' + (CZ.tipo ? ' · ' + AP.CRUZ[CZ.tipo].titulo : '') + ' · ' + ({pend: 'pendentes', aprov: 'aprovados', reprov: 'reprovados', todos: 'todos'})[RV.ver],
     (CZ.tipo ? `<div class="desc"><b>Critério:</b> ${esc(AP.CRUZ[CZ.tipo].criterio)}<br><b>Recomendação:</b> ${esc(AP.CRUZ[CZ.tipo].recomendacao)}</div>` : '') + cruzRel(L));
 };
 window.excelPlano = async () => {
@@ -1253,7 +1256,7 @@ window.excelPlano = async () => {
   if (CRZ.lista) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(linhasCruzXL(CRZ.lista)), 'Cruzamentos RH-Crediário');
   XLSX.writeFile(wb, `plano_de_acao_auditoria_${hojeISO()}.xlsx`);
 };
-const linhasCruzXL = L => L.map(c => ({Cruzamento: (AP.CRUZ[c.tipo] || {}).titulo || c.tipo, Certeza: AP.CERTEZA[c.certeza] || c.certeza, Gravidade: SEV[c.sev], Pessoa: c.pessoa, CPF: c.cpf, Situação: c.situacao, Saída: c.saida, Valor: Number(c.valor), Itens: c.qtde, 'O que foi encontrado': c.detalhe}));
+const linhasCruzXL = L => L.map(c => ({Cruzamento: (AP.CRUZ[c.tipo] || {}).titulo || c.tipo, Certeza: AP.CERTEZA[c.certeza] || c.certeza, Gravidade: SEV[c.sev], Pessoa: c.pessoa, CPF: c.cpf, Situação: c.situacao, Saída: c.saida, Valor: Number(c.valor), Itens: c.qtde, 'O que foi encontrado': c.detalhe, Auditoria: ({justificada: 'Aprovado', irregular: 'Reprovado'})[crzSit(c)] || 'Pendente', 'Motivo da decisão': (revisaoCrz(c) || {a: {}}).a.comentario || ''}));
 window.excelCruzamentos = async () => {
   await carregarXLSX();
   const wb = XLSX.utils.book_new();
@@ -1655,6 +1658,6 @@ window.excelBusca = async () => {
   if (s.data && s.data.session) entrou(); else mostrarLogin();
 })();
 </script>
-<script src="extras.js?v=20261216-3"></script>
+<script src="extras.js?v=20261216-4"></script>
 </body>
 </html>

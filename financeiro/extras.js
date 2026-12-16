@@ -80,10 +80,11 @@ function conferencia() {
   }
   // Cruzamentos
   if (CRZ.lista) {
-    const desconh = [...new Set(CRZ.lista.map(c => c.tipo))].filter(t => !AP.CRUZ[t]);
+    const desconh = [...new Set(CRZ.lista.map(c => c.tipo))].filter(t => !AP.CRUZ[t] || AP.CRUZ[t].generico), rvk = contaRevisao(CRZ.lista);
     const sobre = APT.apontamentos.filter(a => a.valorSobreposto > 0);
     add('Cruzamentos do banco × mostrados na tela', CRZ.bruto || CRZ.lista.length, CRZ.lista.length, !desconh.length,
       `${n0(CRZ.bruto || CRZ.lista.length)} casos no banco; ${n0((CRZ.bruto || CRZ.lista.length) - CRZ.lista.length)} repetidos entre a base antiga e a nova (mesmo CPF) contados uma vez.` +
+      (rvk.aprov || rvk.reprov ? ` Auditoria: ${n0(rvk.aprov)} aprovado(s) (fora dos apontamentos), ${n0(rvk.reprov)} reprovado(s), ${n0(rvk.pend)} pendente(s).` : '') +
       (desconh.length ? ` Tipos sem descrição: ${desconh.join(', ')} (entram como apontamento genérico).` : ' Todos os tipos aparecem nos apontamentos.') +
       (sobre.length ? ` Valor já contado em outra regra e não somado de novo: ${sobre.map(a => `${a.cod} ${brl(a.valorSobreposto)}`).join(' · ')}.` : ''), `aba('cruzamentos')`);
   }
@@ -123,7 +124,7 @@ window.smartR29 = () => {
 
 // ---------- 2) DESCONTOS NÃO APROVEITADOS ----------
 function calcularDescontos() {
-  const L = (CRZ.lista || []).filter(c => c.tipo === 'SAL_DESCONTO_NAO_APROVEITADO').sort((a, b) => Number(b.valor) - Number(a.valor));
+  const L = (crzParaApontar() || []).filter(c => c.tipo === 'SAL_DESCONTO_NAO_APROVEITADO').sort((a, b) => Number(b.valor) - Number(a.valor));
   // Pagas COM ATRASO não entram aqui: o desconto se perdeu pelo atraso, não por pagar cheio em dia. Vão para Juros e Atrasos (DSC.atraso).
   const atraso = L.flatMap(c => parcelasAtraso(c).map(p => ({...p, fornecedor: c.pessoa, raiz: c.cpf || ''})))
     .sort((a, b) => String(a.pago_em || '').localeCompare(String(b.pago_em || '')));
@@ -391,3 +392,87 @@ function excelDeTabelas(raiz, nome) {
 }
 window.excelTela = nome => excelDeTabelas($('corpo'), nome || 'auditoria_' + ABA);
 window.excelModal = () => excelDeTabelas($('mBody'), 'detalhe');
+
+// ---------- 6) AUDITORIA DOS CRUZAMENTOS · APROVADO / REPROVADO ----------
+// Decisão gravada em fin_analises (mesma trilha das ocorrências: quem, quando, histórico). Aprovado = 'justificada'; Reprovado = 'irregular'.
+// O id do cruzamento muda a cada recálculo (de hora em hora), então a chave é estável: tipo + CPF/pessoa + título/compra/contato.
+// Se o valor do caso AUMENTAR depois da decisão (novos pagamentos), o caso volta para pendente.
+const RV_SIT = {justificada: 'Aprovado', irregular: 'Reprovado'};
+let RV = {ver: 'pend'};   // pend | aprov | reprov | todos
+function chaveCrz(c) {
+  const ev = c.evidencia; let d = '';
+  if (ev && typeof ev === 'object' && !Array.isArray(ev)) d = ev.codigo || ev.compra || [ev.fornecedor_doc || ev.fornecedor, ev.colaborador, ev.contato].filter(Boolean).join('~');
+  else if (c.tipo === 'SAL_NF_PAGA_EM_DUPLICIDADE' && Array.isArray(ev)) d = [...new Set(ev.map(x => x && x.compra).filter(Boolean))].sort().join(',');
+  if (!d) { const m = String(c.detalhe || '').match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i); if (m) d = m[0]; }
+  const quem = String(c.cpf || '').replace(/\D/g, '') || nomeChave(c.pessoa);
+  return `CRZ|${c.tipo}|${quem}|${d}`.slice(0, 300);
+}
+// Decisão em vigor para o caso: {sit, a (linha de fin_analises), mudou} ou null (pendente)
+function revisaoCrz(c) {
+  const a = ANAL[chaveCrz(c)];
+  if (!a || !RV_SIT[a.situacao]) return null;
+  const mudou = Number(c.valor || 0) > Number(a.valor || 0) + 0.009;
+  return mudou ? {sit: 'pendente', a, mudou: true} : {sit: a.situacao, a, mudou: false};
+}
+const crzSit = c => { const r = revisaoCrz(c); return r ? r.sit : 'pendente'; };
+// Lista usada nos apontamentos, descontos e cards: casos APROVADOS saem (a auditoria concluiu que não há irregularidade).
+const crzParaApontar = () => CRZ.lista ? CRZ.lista.filter(c => crzSit(c) !== 'justificada') : CRZ.lista;
+function filtroRevisao(L) {
+  return RV.ver === 'todos' ? L : L.filter(c => { const s = crzSit(c); return RV.ver === 'pend' ? s === 'pendente' : RV.ver === 'aprov' ? s === 'justificada' : s === 'irregular'; });
+}
+function contaRevisao(L) { const o = {pend: 0, aprov: 0, reprov: 0, vPend: 0}; for (const c of L) { const s = crzSit(c); if (s === 'justificada') o.aprov++; else if (s === 'irregular') o.reprov++; else { o.pend++; o.vPend += Number(c.valor || 0); } } return o; }
+function barraRevisao() {
+  const k = contaRevisao(CRZ.lista || []), b = (v, t, n, cls) => `<button class="btn ${cls} ${RV.ver === v ? 'on' : ''}" onclick="RV.ver='${v}';render()">${t} <b>${n0(n)}</b></button>`;
+  return `<div class="row rv-barra" style="margin:12px 0;gap:8px;flex-wrap:wrap"><span class="small mut">Auditoria:</span>
+    ${b('pend', '⏳ Pendentes', k.pend, 'b-warn')}${b('aprov', '✔ Aprovados', k.aprov, 'b-ok')}${b('reprov', '✖ Reprovados', k.reprov, 'b-bad')}${b('todos', 'Todos', (CRZ.lista || []).length, '')}
+    <span class="small mut">Aprovado sai dos cards, da lista e dos apontamentos. Reprovado sai da fila e fica como irregular confirmado.</span></div>`;
+}
+const chipRev = c => { const r = revisaoCrz(c); if (!r) return ''; if (r.mudou) return `<span class="chip st-em_analise" title="valor aumentou desde a decisão">↻ valor mudou</span>`;
+  return `<span class="chip ${r.sit === 'justificada' ? 'st-justificada' : 'st-irregular'}">${RV_SIT[r.sit]}</span>`; };
+function botoesRev(c) {
+  const r = revisaoCrz(c), s = r && !r.mudou ? r.sit : '';
+  return `<div class="row" style="gap:4px;flex-wrap:nowrap" onclick="event.stopPropagation()">${chipRev(c)}
+    ${s !== 'justificada' ? `<button class="btn b-ok" style="padding:4px 8px" title="Aprovar: não há irregularidade" onclick="decidirCrz(${c.id},'justificada')">✔</button>` : ''}
+    ${s !== 'irregular' ? `<button class="btn b-bad" style="padding:4px 8px" title="Reprovar: irregularidade confirmada" onclick="decidirCrz(${c.id},'irregular')">✖</button>` : ''}
+    ${s ? `<button class="btn" style="padding:4px 8px" title="Voltar para pendente" onclick="decidirCrz(${c.id},'pendente')">↺</button>` : ''}</div>`;
+}
+const MOTIVOS = {justificada: ['Reembolso/serviço legítimo comprovado', 'Autorizado pela diretoria', 'Conferido no extrato e na NF', 'Já devolvido / estornado', 'Falso positivo do cruzamento'],
+  irregular: ['Pagamento indevido — cobrar devolução', 'Sem comprovante / sem autorização', 'Conflito de interesse confirmado', 'Encaminhado ao jurídico']};
+// Diálogo curto de decisão: motivo obrigatório (trilha de auditoria), com motivos prontos em um clique.
+window.decidirCrz = (id, sit) => {
+  const c = (CRZ.lista || []).find(x => x.id === id); if (!c) return;
+  if (sit === 'pendente') return gravarDecisaoCrz(c, 'pendente', 'Decisão desfeita — voltou para análise');
+  const a = ANAL[chaveCrz(c)] || {};
+  abrirSmart(`${sit === 'justificada' ? '✔ Aprovar' : '✖ Reprovar'} · ${c.pessoa}`, `${esc((AP.CRUZ[c.tipo] || {}).titulo || c.tipo)} · <b>${brl(c.valor)}</b>. ${esc(c.detalhe)}`,
+    `<h2>Motivo (obrigatório)</h2><div class="row" style="flex-wrap:wrap;gap:6px">${MOTIVOS[sit].map(m => `<button class="btn" onclick="$('rvCom').value=${esc(JSON.stringify(m))}">${esc(m)}</button>`).join('')}</div>
+    <textarea id="rvCom" style="margin-top:8px" placeholder="Descreva a evidência: NF, comprovante, autorização, extrato…">${esc(a.situacao === sit ? a.comentario || '' : '')}</textarea>
+    <div class="row" style="margin-top:10px;gap:8px"><button class="btn ${sit === 'justificada' ? 'b-ok' : 'b-bad'}" onclick="confirmarDecisaoCrz(${c.id},'${sit}')">${sit === 'justificada' ? '✔ Confirmar aprovação' : '✖ Confirmar reprovação'}</button><button class="btn" onclick="fechar()">Cancelar</button></div>
+    <div class="hist" id="rvHist"></div>`);
+  $('modal').classList.remove('hidden');
+  historicoCrz(c);
+};
+window.confirmarDecisaoCrz = (id, sit) => {
+  const c = (CRZ.lista || []).find(x => x.id === id), com = ($('rvCom') || {}).value ? $('rvCom').value.trim() : '';
+  if (!c) return; if (!com) return toast('Escreva ou escolha o motivo: a justificativa é obrigatória.');
+  gravarDecisaoCrz(c, sit, com);
+};
+async function gravarDecisaoCrz(c, situacao, comentario) {
+  const id = chaveCrz(c);
+  const {data, error} = await sb.from('fin_analises').upsert({ocorrencia_id: id, regra: 'CRZ:' + c.tipo, situacao, comentario, fornecedor: String(c.pessoa || '').slice(0, 300),
+    valor: Number(c.valor || 0), detalhe: String(c.detalhe || '').slice(0, 1000), severidade: c.sev || null, evidencia: {tipo: c.tipo, cpf: c.cpf || null, cruzamento_id: c.id}}).select().single();
+  if (error) return toast('Erro ao salvar: ' + error.message);
+  ANAL[id] = data;
+  gerarApontamentos();   // aprovados saem dos apontamentos e dos descontos
+  toast(situacao === 'justificada' ? 'Aprovado — saiu dos cards e da fila.' : situacao === 'irregular' ? 'Reprovado — registrado como irregular.' : 'Voltou para pendente.');
+  fechar(); render();
+}
+async function historicoCrz(c) {
+  const {data} = await sb.from('fin_analises_historico').select('situacao,comentario,usuario,em').eq('ocorrencia_id', chaveCrz(c)).order('em', {ascending: false}).limit(30);
+  const el = $('rvHist') || $('aHist');
+  if (el && data && data.length) el.innerHTML = '<b>Histórico</b><br>' + data.map(h => `${new Date(h.em).toLocaleString('pt-BR')} · ${esc(h.usuario || '')} · ${RV_SIT[h.situacao] || SIT[h.situacao] || h.situacao}${h.comentario ? ' — ' + esc(h.comentario) : ''}`).join('<br>');
+}
+// Bloco de decisão dentro do detalhe do cruzamento
+function painelDecisaoCrz(c) {
+  const r = revisaoCrz(c);
+  return `<h2>Auditoria</h2><div class="row" style="gap:8px;flex-wrap:wrap">${botoesRev(c)}<span class="small mut">${r ? `${r.mudou ? '<b>Valor aumentou</b> desde a decisão (era ' + brl(r.a.valor) + '): o caso voltou para análise. ' : ''}Última decisão: <b>${RV_SIT[r.a.situacao] || r.a.situacao}</b> por ${esc(r.a.atualizado_por || '?')} em ${new Date(r.a.atualizado_em).toLocaleString('pt-BR')}${r.a.comentario ? ' — ' + esc(r.a.comentario) : ''}` : 'Pendente de decisão.'}</span></div><div class="hist" id="rvHist"></div>`;
+}
