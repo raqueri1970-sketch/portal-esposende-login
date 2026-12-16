@@ -101,7 +101,7 @@
   function codigosDe(c) {
     const ev = c && c.evidencia, out = new Set();
     const pega = x => { if (x && typeof x === 'object') for (const k of ['codigo', 'compra']) if (x[k] != null && x[k] !== '') out.add(String(x[k])); };
-    if (Array.isArray(ev)) ev.forEach(pega); else if (ev) { pega(ev); (ev.parcelas || []).forEach(pega); }
+    if (Array.isArray(ev)) ev.forEach(pega); else if (ev && typeof ev === 'object') { pega(ev); if (Array.isArray(ev.parcelas)) ev.parcelas.forEach(pega); }
     return out;
   }
   // Cruzamentos repetidos entre a base antiga e a nova (mesmo CPF no mesmo tipo-irmão) saem da lista.
@@ -259,6 +259,7 @@
       const g = CRUZ[tipo] || {titulo: 'Cruzamento ' + tipo.replace(/_/g, ' ').toLowerCase(), sev: lista.some(c => c.sev === 'alta') ? 'alta' : 'media',
         certeza: lista.every(c => c.certeza === 'comprovado') ? 'comprovado' : 'indicio', base: 'Banco (fin_cruzamentos)', criterio: 'Ver o detalhe de cada caso.',
         risco: 'A classificar.', recomendacao: 'Analisar os casos e classificar este tipo de cruzamento.', responsavel: 'Controladoria'};
+      if (!CRUZ[tipo]) CRUZ[tipo] = {...g, generico: true}; // a tela (aba Cruzamentos, filtros, relatórios) passa a conhecer o tipo
       const ord = [...lista].sort((a, b) => Number(b.valor) - Number(a.valor)), vBruto = r2(lista.reduce((s, c) => s + Number(c.valor || 0), 0));
       // Sobreposição: caso cujo título já está numa ocorrência da regra-irmã do motor (ex.: excluído pago = R29) não soma de novo.
       const ja = g.sobre ? codRegra[g.sobre] || new Set() : null;

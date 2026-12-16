@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#070b16">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="auditoria.js?v=20261216-1"></script>
-<script src="apontamentos.js?v=20261216-1"></script>
+<script src="apontamentos.js?v=20261216-2"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -1197,12 +1197,13 @@ function cruzamentosAba() {
 const mascCPF = c => String(c || '').replace(/\D/g, '').replace(/^(\d{3})\d{3}\d{3}(\d{2})$/, '$1.***.***-$2');
 window.verCruzamento = id => {
   const c = CRZ.lista.find(x => x.id === id); if (!c) return;
-  const g = AP.CRUZ[c.tipo] || {}, ev = c.evidencia || {};
-  const linhas = Array.isArray(ev) ? ev : (ev.parcelas || []);
+  const g = AP.CRUZ[c.tipo] || {}, ev = c.evidencia && typeof c.evidencia === 'object' ? c.evidencia : {};
+  // evidência pode ser lista, objeto com lista de parcelas (crediário) ou objeto simples (parcelas = quantidade)
+  const linhas = Array.isArray(ev) ? ev : Array.isArray(ev.parcelas) ? ev.parcelas : Object.keys(ev).length ? [ev] : [];
   const cols = linhas.length ? Object.keys(linhas[0]) : [];
   const fmt = (k, v) => /valor|pago$/.test(k) ? brl(v) : /^(vencimento|pago_em|data|sumiu_em)$/.test(k) ? dBRa(String(v || '').slice(0, 10)) : esc(v ?? '');
   abrirSmart(`${g.titulo || c.tipo} · ${c.pessoa}`, `${esc(c.detalhe)}`,
-    `${!Array.isArray(ev) ? `<div class="grid" style="margin-top:12px">${kpi('Devido na saída', brl(ev.devido), `${n0(linhas.length)} parcela(s)`, 'k-warn')}${kpi('Descontado na rescisão', brl(ev.descontado_rescisao), 'evento Compra Loja no mês da saída', 'k-ok')}${kpi('Faltou descontar', brl(c.valor), ev.readmitido ? 'readmitido' : 'cobrar do ex-funcionário', 'k-bad')}</div>` : ''}
+    `${!Array.isArray(ev) && ev.devido != null ? `<div class="grid" style="margin-top:12px">${kpi('Devido na saída', brl(ev.devido), `${n0(linhas.length)} parcela(s)`, 'k-warn')}${kpi('Descontado na rescisão', brl(ev.descontado_rescisao), 'evento Compra Loja no mês da saída', 'k-ok')}${kpi('Faltou descontar', brl(c.valor), ev.readmitido ? 'readmitido' : 'cobrar do ex-funcionário', 'k-bad')}</div>` : ''}
     <div class="explica"><b>Critério.</b> ${esc(g.criterio || '')}<br><b>Recomendação.</b> ${esc(g.recomendacao || '')}<br><b>Responsável.</b> ${esc(g.responsavel || '')}</div>
     ${(g.lado || Array.isArray(ev) && ev.length >= 2 && ev.length <= 8 && !g.desconto) && (Array.isArray(ev) ? ev : [ev]).length ? `<h2>Lado a lado · verde = igual, amarelo = diferente</h2>${ladoALado(Array.isArray(ev) ? ev : [ev])}` : ''}
     ${linhas.length ? `<div class="tw" style="margin-top:12px;max-height:420px;overflow:auto"><table><tr>${cols.map(k => `<th>${esc(k.replace(/_/g, ' '))}</th>`).join('')}</tr>${linhas.map(l => `<tr>${cols.map(k => `<td class="${/valor|pago$|boleto|desconto/.test(k) ? 'num' : 'small'}">${fmt(k, l[k])}</td>`).join('')}</tr>`).join('')}</table></div>` : ''}`);
@@ -1651,6 +1652,6 @@ window.excelBusca = async () => {
   if (s.data && s.data.session) entrou(); else mostrarLogin();
 })();
 </script>
-<script src="extras.js?v=20261216-1"></script>
+<script src="extras.js?v=20261216-2"></script>
 </body>
 </html>
