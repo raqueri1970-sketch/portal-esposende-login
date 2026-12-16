@@ -9,7 +9,7 @@
 'use strict';
 
 // ---------- base / logo ----------
-let CARREGADO_EM = null, CF = {previsto: 0, linhas: []}, DSC = {n: 0, valor: 0, parcelas: 0, lista: []};
+let CARREGADO_EM = null, CF = {previsto: 0, linhas: []}, DSC = {n: 0, valor: 0, parcelas: 0, lista: [], atraso: [], atrasoValor: 0, atrasoAcrescimo: 0};
 let LOGO = '';
 fetch('logo-esposende.jpg').then(r => r.ok ? r.blob() : null).then(b => b && new Promise(ok => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(b); }))
   .then(u => { if (u) LOGO = u; }).catch(() => {});
@@ -124,9 +124,29 @@ window.smartR29 = () => {
 // ---------- 2) DESCONTOS NÃO APROVEITADOS ----------
 function calcularDescontos() {
   const L = (CRZ.lista || []).filter(c => c.tipo === 'SAL_DESCONTO_NAO_APROVEITADO').sort((a, b) => Number(b.valor) - Number(a.valor));
-  DSC = {n: L.length, valor: r2x(L.reduce((s, c) => s + Number(c.valor || 0), 0)), parcelas: L.reduce((s, c) => s + (Number(c.qtde) || 0), 0), lista: L};
+  // Pagas COM ATRASO não entram aqui: o desconto se perdeu pelo atraso, não por pagar cheio em dia. Vão para Juros e Atrasos (DSC.atraso).
+  const atraso = L.flatMap(c => parcelasAtraso(c).map(p => ({...p, fornecedor: c.pessoa, raiz: c.cpf || ''})))
+    .sort((a, b) => String(a.pago_em || '').localeCompare(String(b.pago_em || '')));
+  DSC = {n: L.length, valor: r2x(L.reduce((s, c) => s + Number(c.valor || 0), 0)), parcelas: L.reduce((s, c) => s + (Number(c.qtde) || 0), 0), lista: L,
+    atraso, atrasoValor: r2x(atraso.reduce((s, p) => s + Number(p.desconto_esperado || 0), 0)),
+    atrasoAcrescimo: r2x(atraso.reduce((s, p) => s + Math.max(0, Number(p.pago || 0) - Number(p.boleto || 0)), 0))};
 }
-const parcelasDesc = c => (Array.isArray(c.evidencia) ? c.evidencia : []);
+const ehAtrasado = p => /atras/i.test(String(p && p.quando || ''));
+const parcelasTodas = c => (Array.isArray(c.evidencia) ? c.evidencia : []);
+const parcelasDesc = c => parcelasTodas(c).filter(p => !ehAtrasado(p));   // só as pagas EM DIA pelo valor cheio
+const parcelasAtraso = c => parcelasTodas(c).filter(ehAtrasado);
+// Tabela das parcelas pagas com atraso a fornecedor que dá desconto de pontualidade (usada em Juros e Atrasos)
+function tabelaDescontoAtraso() {
+  const A = DSC.atraso || [];
+  if (!A.length) return '';
+  return `<h2>Desconto de pontualidade perdido por pagar com atraso</h2>
+  <div class="explica">Fornecedores que dão desconto para pagamento até o vencimento. Estas parcelas foram pagas <b>depois do vencimento</b>: além do acréscimo, perdemos o desconto.
+    Total de desconto perdido: <b>${brl(DSC.atrasoValor)}</b> em ${n0(A.length)} parcela(s). Não entram em "Descontos não aproveitados", que mostra só as pagas em dia pelo valor cheio.</div>
+  <div class="tw" style="margin-top:10px;max-height:420px;overflow:auto"><table><tr><th>Fornecedor</th><th>NF</th><th>Compra</th><th>Parcela</th><th>Vencimento</th><th>Pago em</th><th class="num">Dias de atraso</th><th class="num">Boleto (cheio)</th><th class="num">Pago</th><th class="num">Acréscimo</th><th class="num">Desconto perdido</th></tr>
+    ${A.map(p => { const d = p.vencimento && p.pago_em ? Math.round((Date.parse(p.pago_em + 'T12:00:00Z') - Date.parse(p.vencimento + 'T12:00:00Z')) / 86400000) : '';
+      return `<tr><td>${esc(p.fornecedor)}</td><td>${esc(p.nf || '')}</td><td>${esc(p.compra || '')}</td><td>${esc(p.parcela || '')}</td><td>${dBRa(p.vencimento)}</td><td>${dBRa(p.pago_em)}</td><td class="num">${d}</td><td class="num">${brl(p.boleto)}</td><td class="num">${brl(p.pago)}</td><td class="num">${brl(Math.max(0, Number(p.pago || 0) - Number(p.boleto || 0)))}</td><td class="num b">${brl(p.desconto_esperado)}</td></tr>`; }).join('')}
+    <tr class="tot"><td colspan="7">TOTAL (${n0(A.length)} parcelas)</td><td class="num">${brl(A.reduce((s, p) => s + Number(p.boleto || 0), 0))}</td><td class="num">${brl(A.reduce((s, p) => s + Number(p.pago || 0), 0))}</td><td class="num">${brl(DSC.atrasoAcrescimo)}</td><td class="num">${brl(DSC.atrasoValor)}</td></tr></table></div>`;
+}
 function descontosNaoAprovAba() {
   if (!CRZ.lista) { $('corpo').innerHTML = `<div class="aviso"><b>Os cruzamentos não carregaram.</b> ${esc(CRZ.erro)}</div>`; return; }
   const I = R.indicadores;
@@ -136,13 +156,13 @@ function descontosNaoAprovAba() {
     Calculado no banco com a API nova do Sallamos (cruzamento <code>SAL_DESCONTO_NAO_APROVEITADO</code>).</div>
   <div class="grid" style="margin-top:12px">
     ${kpi('Desconto perdido (pago em dia)', brl(DSC.valor), `${n0(DSC.n)} fornecedor(es) · ${n0(DSC.parcelas)} parcela(s)`, DSC.n ? 'k-bad' : 'k-ok')}
-    ${kpi('Acréscimos por atraso (outro custo)', brl(I.juros), 'pagos acima da parcela depois do vencimento', 'k-warn', `smartCard('juros')`)}
-    ${kpi('Custo financeiro evitável', brl(DSC.valor + I.juros), 'desconto perdido + acréscimos por atraso', 'k-bad')}
+    ${kpi('Pagas com atraso → Juros e Atrasos', brl(DSC.atrasoValor), DSC.atraso.length ? `${n0(DSC.atraso.length)} parcela(s) pagas depois do vencimento perderam o desconto` : 'nenhuma parcela paga com atraso', DSC.atraso.length ? 'k-warn' : 'k-ok', `smartCard('juros')`)}
+    ${kpi('Custo financeiro evitável', brl(DSC.valor + DSC.atrasoValor + I.juros), `desconto perdido em dia ${brl(DSC.valor)} + desconto perdido por atraso ${brl(DSC.atrasoValor)} + acréscimos por atraso ${brl(I.juros)}`, 'k-bad', `smartCard('juros')`)}
   </div>
   <div class="row" style="margin:12px 0"><span style="flex:1"></span><button class="btn" onclick="imprimirTela('Descontos não aproveitados')">🖨 PDF / imprimir</button><button class="btn" onclick="excelTela('descontos_nao_aproveitados')">⬇ Excel</button></div>
   ${DSC.lista.map(c => { const P = parcelasDesc(c), tb = P.reduce((s, p) => s + Number(p.boleto || 0), 0), tp = P.reduce((s, p) => s + Number(p.pago || 0), 0), td = P.reduce((s, p) => s + Number(p.desconto_esperado || 0), 0);
     return `<div class="card dcard c-alta" style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><div><b style="font-size:15px">${esc(c.pessoa)}</b> <span class="small mut">${c.cpf ? 'raiz CNPJ ' + esc(c.cpf) : ''}</span>
-      <div class="small" style="margin-top:4px">${esc(c.detalhe)}</div></div><div class="num"><div style="font-size:19px;font-weight:800;color:#fca5a5">${brl(c.valor)}</div><div class="small mut">${n0(c.qtde)} parcela(s)</div></div></div>
+      <div class="small" style="margin-top:4px">${esc(String(c.detalhe || '').replace(/\s*Outras \d+ pagas com atraso perderam[^.]*\.?/i, ''))}</div>${parcelasAtraso(c).length ? `<div class="small mut" style="margin-top:2px">${n0(parcelasAtraso(c).length)} parcela(s) paga(s) com atraso (desconto perdido ${brl(parcelasAtraso(c).reduce((s, p) => s + Number(p.desconto_esperado || 0), 0))}) estão em <a href="#" onclick="smartCard('juros');return false">Juros e Atrasos ›</a>.</div>` : ''}</div><div class="num"><div style="font-size:19px;font-weight:800;color:#fca5a5">${brl(c.valor)}</div><div class="small mut">${n0(c.qtde)} parcela(s)</div></div></div>
       ${P.length ? `<div class="tw" style="margin-top:10px;max-height:380px;overflow:auto"><table><tr><th>NF</th><th>Compra</th><th>Parcela</th><th>Vencimento</th><th>Pago em</th><th>Quando</th><th class="num">Boleto (cheio)</th><th class="num">Pago</th><th class="num">Desconto que tínhamos</th></tr>
         ${P.map(p => `<tr><td>${esc(p.nf || '')}</td><td>${esc(p.compra || '')}</td><td>${esc(p.parcela || '')}</td><td>${dBRa(p.vencimento)}</td><td>${dBRa(p.pago_em)}</td><td class="small">${esc(p.quando || '')}</td><td class="num">${brl(p.boleto)}</td><td class="num">${brl(p.pago)}</td><td class="num b">${brl(p.desconto_esperado)}</td></tr>`).join('')}
         <tr class="tot"><td colspan="6">TOTAL (${n0(P.length)} parcelas)</td><td class="num">${brl(tb)}</td><td class="num">${brl(tp)}</td><td class="num">${brl(td)}</td></tr></table></div>` : ''}</div>`; }).join('') || '<div class="card">Nenhum desconto não aproveitado no último cruzamento.</div>'}
