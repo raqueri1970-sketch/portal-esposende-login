@@ -190,6 +190,23 @@
 
   // ---------- normalização ----------
   // Cada linha da API vira um "título" (parcela/rateio). id = código + posição dentro do código (estável para a mesma consulta).
+  // Rota nova do Sallamos (RPC fin_parcelas_nf): põe NF e nº da parcela em cada linha da base.
+  // Casa por título + vencimento + valor da parcela + valor pago; linhas iguais são casadas na ordem. Linha sem par fica como veio.
+  // parcelas = [[compra, vencimento, valorParcela, valorPago, nf, parcela, id, nBaixas, totalCompra], …]
+  function vincularParcelas(dados, parcelas) {
+    const ch = (c, v, vp, pg) => [c, String(v || '').slice(0, 10), r2(vp).toFixed(2), r2(pg).toFixed(2)].join('|');
+    const fila = new Map();
+    for (const p of parcelas || []) { const k = ch(p[0], p[1], p[2], p[3]); if (!fila.has(k)) fila.set(k, []); fila.get(k).push(p); }
+    let casados = 0;
+    const saida = (dados || []).map(x => {
+      const f = fila.get(ch(x.codigo, x.vencimento, x.valorParcela, x.valorPago));
+      if (!f || !f.length) return x;
+      const p = f.shift(); casados++;
+      return Object.assign({}, x, {docFiscal: x.docFiscal || p[4] || '', numParcela: x.numParcela || p[5] || ''});
+    });
+    return {dados: saida, casados, total: saida.length};
+  }
+
   function normalizar(dados) {
     const vistos = {};
     return (dados || []).map((x, i) => {
@@ -1143,7 +1160,7 @@
     return T.filter(t => termos.every(x => casaTitulo(t, x)));
   }
 
-  const api = {ehPago, emAberto, analisar, normalizar, benfordDe, primeiroDigito, avaliarDuplicidade, vencimentoRepetido, lerCNAB240, lerTextoBanco, cruzarArquivoBanco, duplicidadeExata, REGRAS, REGRAS_DUP, PADRAO, PESO, brl, dBR, dBRa, chaveNome, parecePessoa,
+  const api = {ehPago, emAberto, analisar, normalizar, vincularParcelas, benfordDe, primeiroDigito, avaliarDuplicidade, vencimentoRepetido, lerCNAB240, lerTextoBanco, cruzarArquivoBanco, duplicidadeExata, REGRAS, REGRAS_DUP, PADRAO, PESO, brl, dBR, dBRa, chaveNome, parecePessoa,
     interpretarBusca, filtrarOcorrencias, filtrarTitulos, casaTitulo, numBR, despesas, CATEGORIAS, CAT_NOME, categoriaDe, tipoPorFornecedor};
   if (typeof module === 'object' && module.exports) module.exports = api; else raiz.FinAudit = api;
 })(typeof self !== 'undefined' ? self : this);
