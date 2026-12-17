@@ -6,8 +6,8 @@
 <title>Auditoria Financeira</title>
 <meta name="theme-color" content="#070b16">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="auditoria.js?v=20261217-1"></script>
-<script src="apontamentos.js?v=20261216-2"></script>
+<script src="auditoria.js?v=20261217-2"></script>
+<script src="apontamentos.js?v=20261217-2"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -218,25 +218,36 @@ async function carregar() {
   try {
     const {data: {session}} = await sb.auth.getSession();
     if (!session) return mostrarLogin();
-    const [resp, anal, remov, cruz] = await Promise.all([
+    const [resp, anal, remov, cruz, parc] = await Promise.all([
       fetch(`${SB_URL}/functions/v1/financeiro-sallamo?dataInicio=${de}&dataFim=${ate}`, {headers: {Authorization: 'Bearer ' + session.access_token, apikey: SB_KEY}}),
       carregarAnalises(),
       carregarRemovidos(de, ate),
       carregarCruzamentos(),
+      carregarParcelas(de, ate),
     ]);
     REMOV = remov; CRZ = cruz; CARREGADO_EM = new Date(); carregarFolhas();
     const corpo = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(corpo.erro || ('Falha ' + resp.status));
-    DADOS = corpo.dados || [];
+    const vinc = A.vincularParcelas(corpo.dados || [], parc.lista);
+    DADOS = vinc.dados; VINC = {casados: vinc.casados, total: vinc.total, erro: parc.erro};
     ANAL = anal;
     $('corpo').innerHTML = `<div class="carregando"><div class="spin"></div>Cruzando ${n0(DADOS.length)} títulos…</div>`;
     await new Promise(r => setTimeout(r, 30));
     analisar();
-    $('info').textContent = `vencimentos de ${dBRa(de)} a ${dBRa(ate)} · ${n0(DADOS.length)} títulos · atualizado às ${new Date().toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'})}`;
+    $('info').textContent = `vencimentos de ${dBRa(de)} a ${dBRa(ate)} · ${n0(DADOS.length)} títulos · ${VINC.erro ? '⚠ NF e parcela não carregaram' : `NF/parcela ligada em ${n0(VINC.casados)}`} · atualizado às ${new Date().toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'})}`;
     $('bExp').disabled = false; $('bRel').disabled = false;
   } catch (e) {
     $('corpo').innerHTML = `<div class="aviso"><b>Não foi possível carregar.</b> ${esc(e.message || e)}</div>`;
   } finally { $('bAnalisar').disabled = false; }
+}
+// NF e nº da parcela de cada título (rota nova do Sallamos). Falha aqui não derruba a auditoria: a tela avisa e segue sem NF.
+let VINC = {casados: 0, total: 0, erro: ''};
+async function carregarParcelas(de, ate) {
+  try {
+    const {data, error} = await sb.rpc('fin_parcelas_nf', {p_de: de, p_ate: ate});
+    if (error) throw error;
+    return {lista: data || [], erro: ''};
+  } catch (e) { return {lista: [], erro: e.message || String(e)}; }
 }
 // R29 · lista calculada no banco comparando as consultas guardadas (fin_atualizar_removidos, de hora em hora).
 // Falha aqui não derruba a auditoria: o painel avisa e o resto segue.
@@ -371,7 +382,7 @@ function painel() {
   const porRegra = macroDefs.map(m => { const g = oc.filter(o => m.regras.includes(o.regra)); return {...m, n:g.length, alta:g.filter(o => o.sev === 'alta').length, v:g.reduce((s,o)=>s+o.impacto,0), pend:g.filter(o => o.sit === 'pendente' || o.sit === 'em_analise').length}; });
   const maxMes = Math.max(...I.porMes.map(m => m.v), 1), maxAg = Math.max(...I.aging.map(a => a.valor), 1);
   $('corpo').innerHTML = `${parecerHTML(true)}
-  ${R.baseNova ? '' : `<div class="aviso"><b>Base parcial (API antiga do Sallamo).</b> Ela não traz nº da parcela, ID do pagamento nem a linha do extrato:
+  ${R.baseNova ? '' : `<div class="aviso"><b>Base parcial.</b> NF e nº da parcela vêm da rota nova do Sallamos; falta o ID do pagamento e a linha do extrato em cada baixa:
     duplicidade aqui é <b>indício</b> para conferir no banco, e "pagamento sem extrato" (R27/R28) só liga com a API nova (Gestão de API).
     Títulos que sumiram do Sallamo (R29) já são vigiados pela comparação das consultas guardadas${REMOV.erro ? ` — <b>não carregou agora:</b> ${esc(REMOV.erro)}` : ` (${n0(REMOV.lista.length)} no período)`}.</div>`}
   <div class="row" style="justify-content:space-between;margin-top:22px"><h2 style="margin:0;flex:1">Visão geral · ${esc(baseTxt())}</h2>
@@ -560,10 +571,10 @@ function ocorrencias() {
 // ---------- detalhe da ocorrência + análise ----------
 const totTitulos = idx => idx.reduce((s, i) => { const t = R.titulos[i]; s.parcela += t.valorParcela; s.pago += t.valorPago; s.saldo += t.saldo; return s; }, {parcela: 0, pago: 0, saldo: 0});
 const tabTitulos = idx => `<div class="tw" style="max-height:420px;overflow:auto"><table>
-  <tr><th>Código</th><th>Status</th><th>Fornecedor</th><th>Venc.</th><th>Compet.</th><th>Pagto.</th><th class="num">Parcela</th><th class="num">Pago</th><th class="num">Saldo</th><th>Conta</th><th>Centro de custo</th></tr>
-  ${idx.slice(0, 500).map(i => { const t = R.titulos[i]; return `<tr><td class="b">${t.codigo}</td><td class="small">${esc(t.status)}</td><td class="small">${esc(t.fornecedor)}</td><td class="small">${dBRa(t.vencimento)}</td><td class="small">${dBRa(t.competencia)}</td><td class="small">${dBRa(t.pagamento)}</td>
+  <tr><th>Código</th><th>NF</th><th>Parcela nº</th><th>Status</th><th>Fornecedor</th><th>Venc.</th><th>Compet.</th><th>Pagto.</th><th class="num">Parcela</th><th class="num">Pago</th><th class="num">Saldo</th><th>Conta</th><th>Centro de custo</th></tr>
+  ${idx.slice(0, 500).map(i => { const t = R.titulos[i]; return `<tr><td class="b">${t.codigo}</td><td class="small">${esc(t.documento || '—')}</td><td class="small">${esc(t.parcela || '—')}</td><td class="small">${esc(t.status)}</td><td class="small">${esc(t.fornecedor)}</td><td class="small">${dBRa(t.vencimento)}</td><td class="small">${dBRa(t.competencia)}</td><td class="small">${dBRa(t.pagamento)}</td>
   <td class="num">${brl(t.valorParcela)}</td><td class="num">${brl(t.valorPago)}</td><td class="num">${brl(t.saldo)}</td><td class="small">${esc(t.conta)}</td><td class="small">${esc(t.cc)}</td></tr>`; }).join('')}
-  ${idx.length ? (() => { const tt = totTitulos(idx); return `<tr class="tot"><td colspan="6">TOTAL (${n0(idx.length)} títulos)</td><td class="num">${brl(tt.parcela)}</td><td class="num">${brl(tt.pago)}</td><td class="num">${brl(tt.saldo)}</td><td colspan="2"></td></tr>`; })() : ''}
+  ${idx.length ? (() => { const tt = totTitulos(idx); return `<tr class="tot"><td colspan="8">TOTAL (${n0(idx.length)} títulos)</td><td class="num">${brl(tt.parcela)}</td><td class="num">${brl(tt.pago)}</td><td class="num">${brl(tt.saldo)}</td><td colspan="2"></td></tr>`; })() : ''}
   </table></div>${idx.length > 500 ? `<div class="small mut">Mostrando 500 de ${n0(idx.length)} títulos — exporte para Excel para ver todos.</div>` : ''}`;
 
 // ---------- comparativo lado a lado (duplicidade) ----------
@@ -576,13 +587,13 @@ function comparativo(idx, max = 6) {
     ['Data do pagamento', t => t.pagamento ? dBRa(t.pagamento) : 'em aberto'], ['Vencimento', t => dBRa(t.vencimento)], ['Competência', t => dBRa(t.competencia)],
     ['Conta contábil', t => t.conta], ['Centro de custo (loja)', t => t.cc]];
   // campos que a API pode passar a enviar: só aparecem quando vierem
-  [['Nº documento / NF', 'documento'], ['Forma de pagamento', 'forma'], ['Baixado por', 'usuario'], ['Observação', 'obs'], ['Comprovante', 'comprovante']]
+  [['Nº documento / NF', 'documento'], ['Nº da parcela', 'parcela'], ['Forma de pagamento', 'forma'], ['Baixado por', 'usuario'], ['Observação', 'obs'], ['Comprovante', 'comprovante']]
     .forEach(([r, k]) => { if (ts.some(t => t[k])) campos.push([r, t => t[k] || '—', k === 'comprovante']); });
   return `<div class="tw"><table class="cmp"><tr><th></th>${ts.map((t, i) => `<th>Evento ${LETRA(i)}</th>`).join('')}<th>Comparação</th></tr>
     ${campos.map(([r, f, link]) => { const v = ts.map(f), igual = new Set(v.map(String)).size === 1;
       return `<tr><td class="k">${r}</td>${v.map(x => `<td class="${igual ? 'eq' : 'df'}">${link && x !== '—' ? linkSeguro(x) : esc(x)}</td>`).join('')}<td class="small ${igual ? '' : 'b'}" style="color:${igual ? '#86efac' : '#fcd34d'}">${igual ? '= igual' : '≠ diferente'}</td></tr>`; }).join('')}
   </table></div>${[...new Set(idx)].length > max ? `<div class="small mut">Mostrando ${max} de ${n0([...new Set(idx)].length)} eventos — a lista completa está em "Títulos envolvidos".</div>` : ''}
-  ${ts.some(t => t.comprovante || t.documento) ? '' : '<div class="small mut" style="margin-top:6px">A API de BI do Sallamo não envia o nº da NF, o nº da parcela nem o vínculo com o extrato (o Sallamo tem esses dados no título, mas não guarda foto da duplicata) — a comparação usa os dados do título. Anexe a foto/PDF dos comprovantes abaixo: só com os dois comprovantes (ou o extrato) a duplicidade fica confirmada.</div>'}`;
+  ${ts.some(t => t.comprovante || t.documento || t.parcela) ? '' : '<div class="small mut" style="margin-top:6px">A API de BI do Sallamo não envia o nº da NF, o nº da parcela nem o vínculo com o extrato (o Sallamo tem esses dados no título, mas não guarda foto da duplicata) — a comparação usa os dados do título. Anexe a foto/PDF dos comprovantes abaixo: só com os dois comprovantes (ou o extrato) a duplicidade fica confirmada.</div>'}`;
 }
 
 // ---------- 📎 comprovantes (foto/PDF) ----------
@@ -1070,12 +1081,12 @@ function busca() {
     <div class="row"><select onchange="B.ord=this.value;render()">${[['pagamento', 'Ordenar: data'], ['valor', 'Ordenar: valor'], ['codigo', 'Ordenar: código'], ['fornecedor', 'Ordenar: fornecedor']].map(([v, t]) => `<option value="${v}" ${B.ord === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
       <button class="btn" onclick="relatorioBusca()">🖨 PDF / imprimir tudo</button><button class="btn" onclick="excelBusca()">⬇ Excel</button></div></div>
   <div class="tw"><table>
-    <tr><th>Código</th><th>Status</th><th>Fornecedor</th><th>Venc.</th><th>Compet.</th><th>Pagto.</th><th class="num">Parcela</th><th class="num">Pago</th><th class="num">Saldo</th><th>Conta</th><th>Centro de custo</th><th>Ocorrências</th></tr>
-    ${pg.map(i => { const t = R.titulos[i], os = OCT.get(i) || []; return `<tr><td class="b">${t.codigo}</td><td class="small">${esc(t.status)}</td><td class="small">${esc(t.fornecedor)}</td><td class="small">${dBRa(t.vencimento)}</td><td class="small">${dBRa(t.competencia)}</td><td class="small">${dBRa(t.pagamento)}</td>
+    <tr><th>Código</th><th>NF</th><th>Parcela nº</th><th>Status</th><th>Fornecedor</th><th>Venc.</th><th>Compet.</th><th>Pagto.</th><th class="num">Parcela</th><th class="num">Pago</th><th class="num">Saldo</th><th>Conta</th><th>Centro de custo</th><th>Ocorrências</th></tr>
+    ${pg.map(i => { const t = R.titulos[i], os = OCT.get(i) || []; return `<tr><td class="b">${t.codigo}</td><td class="small">${esc(t.documento || '—')}</td><td class="small">${esc(t.parcela || '—')}</td><td class="small">${esc(t.status)}</td><td class="small">${esc(t.fornecedor)}</td><td class="small">${dBRa(t.vencimento)}</td><td class="small">${dBRa(t.competencia)}</td><td class="small">${dBRa(t.pagamento)}</td>
       <td class="num">${brl(t.valorParcela)}</td><td class="num">${brl(t.valorPago)}</td><td class="num">${brl(t.saldo)}</td><td class="small">${esc(t.conta)}</td><td class="small">${esc(t.cc)}</td>
-      <td>${os.slice(0, 6).map(n => { const o = R.ocorrencias[n]; return `<span class="chip sv-${o.sev}" style="cursor:pointer" title="${esc(o.nome)}" onclick="abrir(${n})">${o.regra}</span>`; }).join(' ') || '<span class="mut small">—</span>'}</td></tr>`; }).join('') || '<tr><td colspan="12" class="mut" style="text-align:center;padding:30px">Nenhum título encontrado.</td></tr>'}
-    ${idx.length ? `${pags > 1 ? `<tr class="tot"><td colspan="6">Subtotal da página (${n0(pg.length)})</td><td class="num">${brl(tp.parcela)}</td><td class="num">${brl(tp.pago)}</td><td class="num">${brl(tp.saldo)}</td><td colspan="3"></td></tr>` : ''}
-    <tr class="tot"><td colspan="6">TOTAL GERAL (${n0(idx.length)} títulos)</td><td class="num">${brl(tt.parcela)}</td><td class="num">${brl(tt.pago)}</td><td class="num">${brl(tt.saldo)}</td><td colspan="3"></td></tr>` : ''}
+      <td>${os.slice(0, 6).map(n => { const o = R.ocorrencias[n]; return `<span class="chip sv-${o.sev}" style="cursor:pointer" title="${esc(o.nome)}" onclick="abrir(${n})">${o.regra}</span>`; }).join(' ') || '<span class="mut small">—</span>'}</td></tr>`; }).join('') || '<tr><td colspan="14" class="mut" style="text-align:center;padding:30px">Nenhum título encontrado.</td></tr>'}
+    ${idx.length ? `${pags > 1 ? `<tr class="tot"><td colspan="8">Subtotal da página (${n0(pg.length)})</td><td class="num">${brl(tp.parcela)}</td><td class="num">${brl(tp.pago)}</td><td class="num">${brl(tp.saldo)}</td><td colspan="3"></td></tr>` : ''}
+    <tr class="tot"><td colspan="8">TOTAL GERAL (${n0(idx.length)} títulos)</td><td class="num">${brl(tt.parcela)}</td><td class="num">${brl(tt.pago)}</td><td class="num">${brl(tt.saldo)}</td><td colspan="3"></td></tr>` : ''}
   </table></div>
   ${pags > 1 ? `<div class="pag"><button class="btn" ${B.pag ? '' : 'disabled'} onclick="B.pag--;render()">‹ Anterior</button><span class="small mut">página ${B.pag + 1} de ${pags}</span><button class="btn" ${B.pag < pags - 1 ? '' : 'disabled'} onclick="B.pag++;render()">Próxima ›</button></div>` : ''}${buscaExtras()}`}`;
 }
@@ -1298,7 +1309,7 @@ function comparativoRel(idx) {
   const ts = [...new Set(idx)].map(i => R.titulos[i]).sort((a, b) => String(a.pagamento || a.vencimento).localeCompare(String(b.pagamento || b.vencimento))).slice(0, 6);
   const campos = [['Código', t => t.codigo], ['Status', t => t.status], ['Fornecedor', t => t.fornecedorBruto || t.fornecedor], ['Valor pago', t => brl(t.valorPago)], ['Parcela', t => brl(t.valorParcela)],
     ['Pagamento', t => t.pagamento ? dBRa(t.pagamento) : 'em aberto'], ['Vencimento', t => dBRa(t.vencimento)], ['Competência', t => dBRa(t.competencia)], ['Conta', t => t.conta], ['Centro de custo', t => t.cc]];
-  [['Nº documento / NF', 'documento'], ['Forma de pagamento', 'forma'], ['Baixado por', 'usuario'], ['Observação', 'obs']].forEach(([r, k]) => { if (ts.some(t => t[k])) campos.push([r, t => t[k] || '—']); });
+  [['Nº documento / NF', 'documento'], ['Nº da parcela', 'parcela'], ['Forma de pagamento', 'forma'], ['Baixado por', 'usuario'], ['Observação', 'obs']].forEach(([r, k]) => { if (ts.some(t => t[k])) campos.push([r, t => t[k] || '—']); });
   return `<table><tr><th></th>${ts.map((t, i) => `<th>Evento ${LETRA(i)}</th>`).join('')}<th>Comparação</th></tr>${campos.map(([r, f]) => { const v = ts.map(f), ig = new Set(v.map(String)).size === 1;
     return `<tr><td><b>${r}</b></td>${v.map(x => `<td class="${ig ? 'eq' : 'df'}">${esc(x)}</td>`).join('')}<td>${ig ? '= igual' : '≠ diferente'}</td></tr>`; }).join('')}</table>`;
 }

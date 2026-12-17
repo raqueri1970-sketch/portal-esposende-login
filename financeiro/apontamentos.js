@@ -62,6 +62,17 @@
     SAL_NF_PAGA_EM_DUPLICIDADE: {titulo: 'Mesma NF lançada e paga mais de uma vez', sev: 'alta', certeza: 'comprovado', base: 'Sallamos (API nova) · nº da NF',
       criterio: 'Cada nota fiscal gera uma única obrigação de pagamento.', risco: 'Perda financeira direta igual ao valor pago a mais.',
       recomendacao: 'Cobrar a devolução ou abater no próximo pagamento; cancelar o lançamento repetido e travar NF repetida no Sallamos.', responsavel: 'Financeiro', lado: true},
+    SAL_NF_PAGA_A_MAIS: {titulo: 'NF paga a mais (pagamentos acima do total da nota)', sev: 'alta', certeza: 'indicio', base: 'Sallamos (API nova) · NF × parcelas × extrato',
+      criterio: 'A soma dos pagamentos de uma NF não passa do total dela. Parcela renegociada substitui a original, não é parcela extra; juros e multa ficam fora da conta.',
+      risco: 'Perda financeira direta: uma parcela a mais foi paga ao fornecedor.',
+      recomendacao: 'Conferir os comprovantes de cada parcela e se já houve devolução; sem devolução, cobrar o fornecedor ou abater no próximo pagamento.', responsavel: 'Financeiro + Controladoria', lado: true},
+    SAL_PARCELA_2_PAGAMENTOS: {titulo: 'Parcela com 2 pagamentos a conferir no banco', sev: 'media', certeza: 'indicio', base: 'Sallamos (API nova) × extrato',
+      criterio: 'Cada parcela é paga uma única vez.', risco: 'Pagamento em dobro, se as duas saídas forem do mesmo fornecedor.',
+      recomendacao: 'Conferir o comprovante de cada baixa. Gravidade alta = o extrato mostra 2 saídas.', responsavel: 'Tesouraria', lado: true},
+    SAL_BAIXA_REPETIDA: {titulo: 'Baixa repetida no Sallamos (o banco só comporta 1 saída)', sev: 'media', certeza: 'controle', base: 'Sallamos (API nova) × extrato',
+      criterio: 'Cada saída do banco gera uma única baixa. PIX devolvido pelo banco tem a baixa estornada antes de pagar de novo.',
+      risco: 'Não é perda de dinheiro: o relatório de pagos fica inflado e pode esconder um pagamento em dobro de verdade.',
+      recomendacao: 'Estornar a baixa do PIX não efetuado e conciliar a devolução com ela.', responsavel: 'Tesouraria', lado: true},
     SAL_TITULO_EXCLUIDO_PAGO: {titulo: 'Título pago excluído do Sallamos — saída confirmada no extrato', sev: 'alta', certeza: 'comprovado', base: 'Sallamos (API nova) × extrato bancário',
       criterio: 'Título pago não se exclui; o dinheiro saiu do banco e precisa continuar rastreável.', risco: 'Pagamento sem trilha: pode esconder desvio, troca de favorecido ou duplicidade.',
       recomendacao: 'Pedir o log de exclusão ao Sallamos e o comprovante do PIX/TED; conferir quem recebeu.', responsavel: 'Financeiro + suporte Sallamos', sobre: 'R29'},
@@ -133,7 +144,7 @@
     {k: 'DUP', titulo: 'Possíveis pagamentos em duplicidade', sev: 'alta', certeza: 'indicio',
       filtro: o => (o.regra === 'R01' || o.regra === 'R23') && o.sev !== 'baixa',
       criterio: 'Cada parcela é paga uma única vez.',
-      risco: 'Perda financeira se confirmado. A base atual não traz o nº da parcela nem a linha do extrato — por isso é indício, não prova.',
+      risco: 'Perda financeira se confirmado. A base atual não traz a linha do extrato de cada baixa — por isso é indício, não prova.',
       recomendacao: 'Conferir os dois pagamentos no extrato bancário. Duas saídas diferentes = duplicidade confirmada (marcar Irregular e cobrar). Uma saída só = justificar.',
       responsavel: 'Controladoria'},
     {k: 'R03', titulo: 'Pagamentos acima do valor da parcela', sev: 'alta', certeza: 'comprovado', regras: ['R03'],
@@ -298,11 +309,11 @@
         ? `Não há falha grave comprovada em aberto, mas existem ${pendentes.length} grupo(s) de indícios e falhas de controle que precisam de verificação documental.`
         : 'Os cruzamentos não encontraram falhas relevantes em aberto no período.';
     const limitacoes = [];
-    if (!R.baseNova) limitacoes.push('A API atual do Sallamo não informa nº da parcela, ID do pagamento nem a linha do extrato: duplicidade é tratada como indício até a conferência no extrato. Com a API nova (Gestão de API) a prova passa a ser automática (R26–R28).');
+    if (!R.baseNova) limitacoes.push('NF e nº da parcela vêm da rota nova do Sallamos, mas a baixa ainda não traz o ID do pagamento nem a linha do extrato: duplicidade é tratada como indício até a conferência no extrato. Com a API nova (Gestão de API) a prova passa a ser automática (R26–R28).');
     limitacoes.push('O Sallamo não guarda histórico de exclusões/alterações: títulos removidos só são vistos a partir das consultas guardadas' + (opt.desde ? ` (desde ${opt.desde})` : '') + '. Quem excluiu depende do log do Sallamos.');
     if (!opt.cruzamentos) limitacoes.push('Os cruzamentos com RH/folha e crediário de funcionários não foram carregados nesta análise.');
     else limitacoes.push('Desconto do crediário na rescisão lido do evento "Compra Loja" na folha do mês da saída (o TRCT em si não está carregado no Portal). Funcionário × fornecedor é casado pelo nome completo e só quando o nome pertence a um único CPF (homônimos ficam de fora).');
-    limitacoes.push('Notas fiscais de entrada, devoluções e defeitos ainda não estão integrados: não é possível conferir NF × pagamento nem devoluções não abatidas.');
+    limitacoes.push('A rota de notas fiscais de entrada do Sallamos volta vazia: o total da NF usado é o valor da compra lançado no Sallamos, não o XML da nota. Devoluções e defeitos ainda não estão integrados.');
     limitacoes.push('Ocorrências com certeza "Indício" não são conclusão: só viram irregularidade com a 2ª prova (extrato, NF ou comprovante) anexada pelo auditor.');
     return {apontamentos: out, qualidade: Q, parecer: {nivel, texto, graves: graveProvado.map(a => a.cod)}, limitacoes,
       totais: {n: out.length, valor: r2(out.filter(a => a.certeza !== 'controle').reduce((s, a) => s + a.valor, 0)), valorIrregular: r2(irregular)}};

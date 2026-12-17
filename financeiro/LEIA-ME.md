@@ -232,3 +232,13 @@ Todos precisam terminar em "Todos os testes passaram" / só linhas `ok:` antes d
   - o detalhe do card "Acréscimos em pagamentos atrasados" do painel;
   - a aba "Desconto perdido atraso" do Excel.
 - O "Custo financeiro evitável" soma: desconto perdido em dia + desconto perdido por atraso + acréscimos por atraso.
+
+### Conferência por NF e parcela (17/12/2026)
+- **NF e nº da parcela em cada caso:** a tela busca `fin_parcelas_nf` (rota nova `contas-a-pagar-parcelas`) e liga a cada linha da base por título + vencimento + valor + pago
+  (`vincularParcelas`, em `auditoria.js`). As linhas, os IDs e as análises já gravadas não mudam. Se a consulta falhar, a tela avisa e segue sem NF.
+- **`SAL_NF_PAGA_A_MAIS`:** por CNPJ + NF, pagamentos (sem juros/multa) × total da nota. Parcela renegociada substitui a original. Diferença menor que meia parcela é
+  acréscimo de renegociação e continua em "Título pago acima do valor". Mostra crédito do mesmo valor no extrato nos 45 dias seguintes (possível devolução).
+- **`SAL_PARCELA_2_PAGAMENTOS` e `SAL_BAIXA_REPETIDA`:** parcela com 2+ baixas, conferida no extrato. O banco devolve PIX recusado da remessa
+  ("DEVOLUCAO DE PIX NAO EFETUADA") e o pagamento é refeito: 2 baixas, 1 saída. Só vira "2 pagamentos" quando o extrato comporta mais de uma saída.
+- Total da NF = `valorOriginal` da compra (`despesas-classificacao`). A rota `nf-entrada` volta vazia.
+- Banco: `supabase/migrations/20261217_fin_regras_nf_parcela.sql` (`fin_cruzar_nf`, chamada por `fin_cruzar_sallamos`).
