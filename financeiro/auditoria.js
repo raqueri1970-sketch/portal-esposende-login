@@ -142,7 +142,7 @@
     R20: {nome: 'Pago a menor (desconto/abatimento)', sev: 'media', desc: 'Duplicata paga por valor menor que a parcela. Se a baixa foi total ("Pago"), a diferença é desconto ou abatimento e precisa de documento (acordo, devolução, nota de crédito); se não, é pagamento parcial com saldo devedor.'},
     R21: {nome: 'Despesa na conta errada', sev: 'media', volume: true, desc: 'O nome do fornecedor indica um tipo de despesa (hotel, posto, Uber, restaurante, companhia aérea…) mas o lançamento está em outra conta contábil. Despesa "escondida" em conta que não é dela.'},
     R22: {nome: 'Duplicata com observação/abatimento', sev: 'media', desc: 'Pagamento com observação, desconto, abatimento, juros ou multa informados no Sallamo. Ler a observação e conferir o documento que justifica a diferença. (Depende da API enviar esses campos.)'},
-    R23: {nome: 'Possível duplicidade (Agente)', sev: 'alta', desc: 'Agente de Duplicidade: o mesmo valor exato PAGO mais de uma vez para o mesmo fornecedor/pessoa — em títulos diferentes da MESMA loja repetindo o documento (mesmo vencimento, ou mesma competência na mesma conta, em até 7 dias; na folha, a mesma competência) ou a MESMA parcela (mesmo título + mesmo vencimento) baixada de novo. Parcelas diferentes do mesmo título, itens da mesma baixa, cobrança por loja e pagamento semanal igual NÃO contam. Só vira ocorrência com confiança ≥ 45. Só entram pagamentos: renegociado, cancelado e em aberto não são duplicidade. Cada caso tem nota de confiança 0–100 e os eventos lado a lado. Impacto = o que pode ter saído a mais.'},
+    R23: {nome: 'Possível duplicidade (Agente)', sev: 'alta', desc: 'Agente de Duplicidade: o mesmo valor exato PAGO mais de uma vez para o mesmo fornecedor/pessoa — em títulos diferentes da MESMA loja repetindo o documento (mesmo vencimento, ou mesma competência na mesma conta, em até 7 dias; na folha, a mesma competência) ou a MESMA parcela (mesmo título + mesmo vencimento) baixada de novo. Parcelas diferentes do mesmo título, itens da mesma baixa, cobrança por loja e pagamento semanal igual NÃO contam. Parcela com vencimento repetido no cadastro (falta uma parcela na série do título e o pagamento "repetido" cai nela — ex.: Dilly NF 428204) também NÃO conta. Só vira ocorrência com confiança ≥ 45. Só entram pagamentos: renegociado, cancelado e em aberto não são duplicidade. Cada caso tem nota de confiança 0–100 e os eventos lado a lado. Impacto = o que pode ter saído a mais.'},
     R24: {nome: 'Título a pagar repetido (prevenção)', sev: 'media', desc: 'Ainda NÃO é duplicidade: título em aberto (a vencer/previsto/vencido) que repete outro do mesmo fornecedor e mesmo valor — o mesmo título, o mesmo vencimento ou a mesma competência no mesmo centro. Alta = o outro já foi pago (pagar este é pagar 2×); média = os dois em aberto (cancele um). Renegociado e cancelado não entram.'},
     R26: {nome: 'Duplicidade comprovada pelo extrato', sev: 'alta', desc: 'A MESMA parcela (mesmo título + nº da parcela), ou a mesma NF + parcela do mesmo fornecedor em títulos diferentes, foi paga em DUAS OU MAIS linhas diferentes do extrato bancário e o total pago passa o valor da parcela. É a prova sem foto: dois débitos diferentes no banco para a mesma dívida. Depende da API nova do Sallamo (nº da parcela, ID do pagamento e linha do extrato).'},
     R27: {nome: 'Pagamento sem extrato', sev: 'media', desc: 'Pagamento baixado no Sallamo há 5 dias ou mais sem linha do extrato ligada (não conciliado). O dinheiro pode não ter saído, ter saído por outra conta ou a baixa ser só no papel. Alta = baixa manual (não veio do retorno do banco). Depende da API nova do Sallamo.'},
@@ -518,7 +518,8 @@
         if (comp.length < 2) continue;
         const evs = comp.map(k => ev[k]), linhas = evs.flatMap(e => e.linhas);
         if (naR01.some(s => linhas.every(x => s.has(x.t.i))) || mesmoDinheiro(linhas.map(x => x.t))) continue;
-        const d = avaliarDuplicidade(evs.map(e => e.rep));
+        const cods1 = unicos(evs.map(e => e.rep.t.codigo));
+        const d = avaliarDuplicidade(evs.map(e => e.rep), cods1.length === 1 ? {vencsTitulo: ev.filter(e => e.rep.t.codigo === cods1[0]).map(e => e.rep.t.vencimento)} : null);
         if (d.nota < cfg.dupAgenteNota) continue;
         const ts = linhas.map(x => x.t), cods = unicos(ts.map(t => t.codigo)).sort();
         add('R23', [evs[0].rep.chave, d.valor.toFixed(2), cods.join('-'), evs[0].rep.data].join('|'), {
@@ -691,11 +692,33 @@
     return {n, digitos, mad, conformidade, pior};
   }
 
+  // ---------- Parcela com vencimento repetido no cadastro ----------
+  // A API não manda nº da parcela nem da NF. Um título parcelado em série (ex.: compra a prazo 90/120/150 dias) pode ter
+  // DUAS linhas com o mesmo vencimento porque uma parcela foi lançada com o vencimento errado. Sinal: falta uma posição
+  // na série de vencimentos do título (vencimento − passo ou + passo vazio) — e, mais forte, um dos pagamentos "repetidos"
+  // cai justamente nessa posição vazia (ex.: Dilly NF 428204, cód. 1531: parcelas 11/08, 11/08 e 10/09; falta 12/07 —
+  // domingo — e o PIX saiu em 13/07). Nesse caso as duas linhas são parcelas DIFERENTES da mesma NF, não pagamento 2×.
+  // vencsTitulo = vencimentos de todas as linhas do título com este valor · datas = datas de pagamento das linhas repetidas
+  function vencimentoRepetido(vencsTitulo, venc, datas) {
+    if (!venc) return null;
+    const vs = unicos((vencsTitulo || []).filter(Boolean)).sort();
+    const difs = []; for (let k = 1; k < vs.length; k++) difs.push(difDias(vs[k], vs[k - 1]));
+    const passo = difs.length ? Math.round(mediana(difs)) : 30;
+    if (passo < 7 || passo > 45) return null;
+    const ocupado = x => vs.some(v => Math.abs(difDias(v, x)) <= 4);
+    const vagas = [addDias(venc, -passo), addDias(venc, passo)].filter(x => !ocupado(x));
+    if (!vagas.length) return null;
+    for (const vaga of vagas) { const d = (datas || []).find(x => x && Math.abs(difDias(x, vaga)) <= 5); if (d) return {vaga, pagoNaVaga: d, passo, serie: vs.length >= 2, forte: true}; }
+    // sem pagamento na vaga: só pesa se o título tem outras parcelas na série (com 1 vencimento só a "vaga" é chute)
+    return vs.length >= 2 ? {vaga: vagas[0], pagoNaVaga: null, passo, serie: true, forte: false} : null;
+  }
+
   // ---------- Agente de Duplicidade: nota de confiança ----------
   // Recebe os eventos de mesmo valor ({t, valor, data, pago}) e soma os sinais de "mesmo dinheiro saindo de novo",
   // descontando os padrões legítimos (rateio entre lojas, cobrança por loja, lote de mercadoria, cobrança recorrente).
   // sinais = o que pesa a favor da duplicidade · alivios = o que pode explicar (conferir antes de concluir)
-  function avaliarDuplicidade(grupo) {
+  // ctx (opcional): {vencsTitulo} = vencimentos de todas as linhas do título com este valor (para achar parcela com vencimento repetido)
+  function avaliarDuplicidade(grupo, ctx) {
     const ts = grupo.map(x => x.t), n = grupo.length;
     const cods = unicos(ts.map(t => t.codigo)), datas = unicos(grupo.map(x => x.data)).sort(), ccs = unicos(ts.map(t => t.cc));
     const vencs = unicos(ts.map(t => t.vencimento).filter(Boolean)).sort(), comps = unicos(ts.map(t => t.competencia).filter(Boolean));
@@ -715,7 +738,16 @@
       marcas.push('mesmo_titulo');
       const somaPago = r2(ts.reduce((s, t) => s + t.valorPago, 0)), parcela = Math.max(...ts.map(t => t.valorParcela));
       if (vencs.length === 1 && somaPago <= parcela + 1) { nota -= 40; alivios.push(`pagamento parcial: a soma paga (${brl(somaPago)}) não passa do valor da parcela (${brl(parcela)})`); }
-      else if (vencs.length === 1) { nota += 25; marcas.push('mesma_parcela'); sinais.push(`a MESMA parcela (cód. ${cods[0]}, venc. ${dBRa(vencs[0])}) baixada ${n}× em datas diferentes`); }
+      else if (vencs.length === 1) {
+        const vr = vencimentoRepetido((ctx && ctx.vencsTitulo) || vencs, vencs[0], datas);
+        if (vr && vr.forte) {
+          nota -= 30; marcas.push('vencimento_repetido');
+          alivios.push(`provável parcela com vencimento lançado errado: na série do título (a cada ${vr.passo} dias) falta o vencimento ${dBRa(vr.vaga)} e o pagamento de ${dBRa(vr.pagoNaVaga)} cai nele — são parcelas diferentes da mesma NF; confira o nº da parcela/vencimento original no Sallamo`);
+        } else if (vr) {
+          nota += 5; marcas.push('vencimento_repetido');
+          alivios.push(`na série do título (a cada ${vr.passo} dias) falta o vencimento ${dBRa(vr.vaga)} — pode ser parcela com vencimento lançado errado: confira o nº da parcela na NF`);
+        } else { nota += 25; marcas.push('mesma_parcela'); sinais.push(`a MESMA parcela (cód. ${cods[0]}, venc. ${dBRa(vencs[0])}) baixada ${n}× em datas diferentes`); }
+      }
       else { nota += 10; alivios.push(`vencimentos diferentes no mesmo título (${vencs.map(dBRa).join(', ')}) — podem ser 2 parcelas (entrada + saldo): confira na nota quantas parcelas o título tem`); }
     }
     if (docs.length === n && unicos(docs).length === 1) { nota += 30; sinais.push(`mesmo nº de documento/NF (${docs[0]})`); }
@@ -919,7 +951,7 @@
       valor: g[0].valorPago, datas: unicos(g.map(t => t.pagamento)).sort(), vencimentos: unicos(g.map(t => t.vencimento)).sort(), ccs: unicos(g.map(t => t.cc)),
       conta: unicos(g.map(t => t.conta)).join(' / '), competencias: unicos(g.map(t => t.competencia)), titulos: g.map(t => t.i), eventos,
       excesso: r2(g[0].valorPago * Math.max(0, eventos - 1))}, extra || {});
-    const mesmaParcela = [], titulosDiferentes = [], mercadoria = [], itensIguais = [], rateios = [];
+    const mesmaParcela = [], titulosDiferentes = [], mercadoria = [], itensIguais = [], rateios = [], vencRepetido = [];
     let parcelasMesmoDia = 0, parcelasMesmoDiaValor = 0;
     // 1) dentro do mesmo título
     for (const [, g] of agrupar(pagos, t => [forn(t), t.codigo, t.valorPago.toFixed(2)].join('|'))) {
@@ -929,7 +961,12 @@
         const porData = agrupar(p, t => t.pagamento);
         if (porData.size > 1) {
           const soma = r2(p.reduce((s, t) => s + t.valorPago, 0)), parcela = Math.max(...p.map(t => t.valorParcela));
-          if (soma > parcela + cfg.tolerancia) mesmaParcela.push(caso(p, 'parcela', porData.size, {excesso: r2(Math.min(soma - parcela, p[0].valorPago * (porData.size - 1)))}));
+          if (soma > parcela + cfg.tolerancia) {
+            const vr = vencimentoRepetido(g.map(t => t.vencimento), p[0].vencimento, [...porData.keys()]);
+            const exc = r2(Math.min(soma - parcela, p[0].valorPago * (porData.size - 1)));
+            if (vr && vr.forte) vencRepetido.push(caso(p, 'vencrep', porData.size, {excesso: 0, aConferir: exc, vaga: vr.vaga, pagoNaVaga: vr.pagoNaVaga}));
+            else mesmaParcela.push(caso(p, 'parcela', porData.size, {excesso: exc, vaga: vr ? vr.vaga : null}));
+          }
           continue;   // senão: pagamento parcial (soma não passa da parcela)
         }
         if (agrupar(p, t => t.cc).size === p.length) rateios.push(caso(p, 'rateio', 1));
@@ -948,7 +985,7 @@
     }
     const ord = a => a.sort((x, y) => y.excesso - x.excesso || y.valor - x.valor);
     return {mesmaParcela: ord(mesmaParcela), titulosDiferentes: ord(titulosDiferentes), mercadoria: ord(mercadoria), itensIguais: itensIguais.sort((x, y) => y.aConferir - x.aConferir),
-      rateios: ord(rateios), parcelasMesmoDia, parcelasMesmoDiaValor: r2(parcelasMesmoDiaValor), pagos: pagos.length};
+      rateios: ord(rateios), vencRepetido: vencRepetido.sort((x, y) => y.aConferir - x.aConferir), parcelasMesmoDia, parcelasMesmoDiaValor: r2(parcelasMesmoDiaValor), pagos: pagos.length};
   }
 
   // 1º algarismo significativo de um valor (Benford)
@@ -1106,7 +1143,7 @@
     return T.filter(t => termos.every(x => casaTitulo(t, x)));
   }
 
-  const api = {ehPago, emAberto, analisar, normalizar, benfordDe, primeiroDigito, avaliarDuplicidade, lerCNAB240, lerTextoBanco, cruzarArquivoBanco, duplicidadeExata, REGRAS, REGRAS_DUP, PADRAO, PESO, brl, dBR, dBRa, chaveNome, parecePessoa,
+  const api = {ehPago, emAberto, analisar, normalizar, benfordDe, primeiroDigito, avaliarDuplicidade, vencimentoRepetido, lerCNAB240, lerTextoBanco, cruzarArquivoBanco, duplicidadeExata, REGRAS, REGRAS_DUP, PADRAO, PESO, brl, dBR, dBRa, chaveNome, parecePessoa,
     interpretarBusca, filtrarOcorrencias, filtrarTitulos, casaTitulo, numBR, despesas, CATEGORIAS, CAT_NOME, categoriaDe, tipoPorFornecedor};
   if (typeof module === 'object' && module.exports) module.exports = api; else raiz.FinAudit = api;
 })(typeof self !== 'undefined' ? self : this);

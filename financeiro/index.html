@@ -6,7 +6,7 @@
 <title>Auditoria Financeira</title>
 <meta name="theme-color" content="#070b16">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="auditoria.js?v=20261216-1"></script>
+<script src="auditoria.js?v=20261217-1"></script>
 <script src="apontamentos.js?v=20261216-2"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -858,7 +858,8 @@ function vereditoDup() {
       ${[['Parcelas diferentes do mesmo título pagas no mesmo dia (ex.: adiantamento diário)', E.parcelasMesmoDia, E.parcelasMesmoDiaValor, 'vencimentos diferentes'],
         ['Itens iguais dentro do mesmo título (uma linha por maquininha, funcionário, loja…)', E.itensIguais.length, soma(E.itensIguais, 'aConferir'), 'mesma nota, uma baixa — se estiverem numa loja só, veja R25 (centro de custo)'],
         ['Notas de mercadoria com o mesmo valor e vencimento', E.mercadoria.length, soma(E.mercadoria), 'pedidos iguais da mesma grade — conferir o nº das NFs na entrada'],
-        ['Mesmo título dividido entre lojas no mesmo dia (rateio)', E.rateios.length, 0, 'rateio']]
+        ['Mesmo título dividido entre lojas no mesmo dia (rateio)', E.rateios.length, 0, 'rateio'],
+        ['Parcela com vencimento repetido no cadastro: duas linhas do título com o mesmo vencimento, falta uma parcela na série e um dos pagamentos cai nela' + (E.vencRepetido.length ? ` (${E.vencRepetido.map(c => `cód. ${esc(c.codigo)}: falta ${dBRa(c.vaga)}, pago ${dBRa(c.pagoNaVaga)}`).join('; ')})` : ''), E.vencRepetido.length, soma(E.vencRepetido, 'aConferir'), 'parcelas diferentes da mesma NF — confira o vencimento original no Sallamo']]
         .map(([r, n, v, x]) => `<tr><td class="small mut">${r}</td><td class="num mut">${n ? n0(n) : '—'}</td><td class="num mut">${n && v ? brl(v) : '—'}</td><td class="small mut">✓ ${x}</td></tr>`).join('')}
     </table></div>
     ${casos.length ? `<div class="tw" style="margin-top:10px;max-height:460px;overflow:auto"><table><tr><th>Tipo</th><th>Fornecedor</th><th>Título(s)</th><th class="num">Valor</th><th>Vencimento</th><th>Pago em</th><th>Centro de custo</th><th class="num">Pode ter saído a mais</th></tr>
