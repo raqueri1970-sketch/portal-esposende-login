@@ -41,6 +41,12 @@ item, da parcela, da NF, sem o id do pagamento e sem comprovante. Consequências
   diário Beira Rio de R$ 202 mil, cód. 23550) **não** são duplicidade. Era isso que inflava a tela: dos 323 casos "mesmo dia"
   (R$ 2,69 mi), 261 (R$ 2,41 mi) eram parcelas diferentes; os 62 restantes eram itens iguais da mesma nota (maquininhas GETNET,
   tarifas, odonto por funcionário). Os 347 casos "dia diferente" (R$ 9,67 mi) eram 100% parcelas diferentes.
+- **Parcela com vencimento repetido no cadastro** (17/12/2026): duas linhas do mesmo título com o mesmo vencimento **não** são
+  "a mesma parcela paga 2×" quando falta uma parcela na série de vencimentos do título e um dos pagamentos cai na vaga
+  (±5 dias). Caso real: Dilly NF 428204, cód. 1531 — 3 parcelas de R$ 23.027,20 (competência 13/04, série 90/120/150 dias:
+  12/07, 11/08, 10/09), mas a 1ª foi lançada com venc. 11/08; o PIX de 13/07 (12/07 caiu num domingo) pagou a 1ª parcela.
+  3 parcelas, 3 pagamentos = sem duplicidade. Vai para "Conferido e descartado" (`vencRepetido`); com vaga mas sem pagamento
+  nela, continua suspeita com o aviso. Em toda a base (25.942 linhas, 12/2025–03/2027) era o único caso de "mesma parcela 2×".
 - **Itens iguais no mesmo título, mesmo dia** = itens da mesma nota → R02 ("conferir a nota"), nunca "pago a mais".
 - **Suspeita forte** = a mesma parcela baixada em datas diferentes somando mais que a parcela, ou **títulos diferentes** do mesmo
   fornecedor com mesmo valor, vencimento e loja, todos pagos (ex.: Moura Dubeux 17191/17193). Nota de mercadoria igual fica à parte.
