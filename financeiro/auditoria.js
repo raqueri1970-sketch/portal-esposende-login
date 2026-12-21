@@ -1174,6 +1174,19 @@
       !RX_NAO_DIVIDA.test(t.status) && !/previsto/i.test(t.status) && !t.vinculoAmbiguo) &&
       new Set(g.map(t => t.codigo)).size === g.length;
   }
+  function serieMensal(T,g){
+    const x=g[0];
+    if(!x?.cnpj || !x.documento || !x.competencia || !x.valorParcela) return false;
+    const serie=T.filter(t=>t.cnpj===x.cnpj && t.documento===x.documento && t.competencia===x.competencia &&
+      !RX_NAO_DIVIDA.test(t.status) && t.vencimento && Math.abs(r2(x.valorParcela-t.valorParcela))<=0.05)
+      .sort((a,b)=>a.vencimento.localeCompare(b.vencimento));
+    if(serie.length<3 || new Set(serie.map(t=>t.codigo)).size!==serie.length) return false;
+    return serie.every((t,i)=>{
+      if(!i) return true;
+      const dias=difDias(t.vencimento,serie[i-1].vencimento);
+      return dias>=25 && dias<=35;
+    });
+  }
   function selecionar(R, historico) {
     const T=R.titulos, codigos=new Set(T.map(t=>String(t.codigo)));
     const vistos=new Set(), ativos=[], controles=[];
@@ -1184,6 +1197,10 @@
       switch(o.regra){
         case 'R01': case 'R23': case 'R24': {
           if(!mesmoDocumento(g,o.regra==='R24')) return false;
+          if(o.regra==='R24' && serieMensal(T,g)){
+            o.detalhe='Provável parcelamento mensal da NF '+t.documento+' · conferir cronograma. '+o.detalhe;
+            return false;
+          }
           if(o.regra!=='R24' && !g.every(x=>ehPago(x)&&x.status==='Pago')) return false;
           const chave=g.map(x=>x.i).sort((a,b)=>a-b).join(',');
           if(vistos.has(chave)) return false;
@@ -1237,7 +1254,7 @@ function dcAvaliar(c, dados) {
   if(!repetido && !divergencia) return null;
   return {...c,ts,banco,repetido};
 }
-  const api = {DC_SIT,dcAvaliar,dcCent,dcDoc,dcSoma,selecionar, mesmoDocumento, ehPago, emAberto, analisar, normalizar, vincularParcelas, benfordDe, primeiroDigito, avaliarDuplicidade, vencimentoRepetido, lerCNAB240, lerTextoBanco, cruzarArquivoBanco, duplicidadeExata, REGRAS, REGRAS_DUP, PADRAO, PESO, brl, dBR, dBRa, chaveNome, parecePessoa,
+  const api = {serieMensal,DC_SIT,dcAvaliar,dcCent,dcDoc,dcSoma,selecionar, mesmoDocumento, ehPago, emAberto, analisar, normalizar, vincularParcelas, benfordDe, primeiroDigito, avaliarDuplicidade, vencimentoRepetido, lerCNAB240, lerTextoBanco, cruzarArquivoBanco, duplicidadeExata, REGRAS, REGRAS_DUP, PADRAO, PESO, brl, dBR, dBRa, chaveNome, parecePessoa,
     interpretarBusca, filtrarOcorrencias, filtrarTitulos, casaTitulo, numBR, despesas, CATEGORIAS, CAT_NOME, categoriaDe, tipoPorFornecedor};
   if (typeof module === 'object' && module.exports) module.exports = api; else raiz.FinAudit = api;
 })(typeof self !== 'undefined' ? self : this);
