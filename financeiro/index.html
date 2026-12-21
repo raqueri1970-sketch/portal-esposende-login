@@ -6,8 +6,8 @@
 <title>Auditoria Financeira</title>
 <meta name="theme-color" content="#070b16">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="auditoria.js?v=20261217-2"></script>
-<script src="apontamentos.js?v=20261217-2"></script>
+<script src="auditoria.js?v=20261221-3"></script>
+<script src="apontamentos.js?v=20261221-3"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -129,7 +129,7 @@ table.cmp td.k{color:var(--mut);font-weight:600;white-space:nowrap}
       <input type="search" id="gBusca" placeholder="🔎 Busca inteligente (Ctrl+K)…" title="Busca em linguagem natural: &quot;pagos acima de 100 mil em novembro&quot;, &quot;duplicidade moura&quot;, &quot;sumiu do sallamo&quot;, &quot;16097&quot;" style="min-width:240px" onkeydown="if(event.key==='Enter')buscaGlobal(this.value)">
       <button class="btn" onclick="exportar()" id="bExp" disabled>⬇ Excel</button>
       <button class="btn" onclick="abrirRelatorio()" id="bRel" disabled>🖨 Relatórios PDF</button>
-      <a class="btn b-warn" href="revisao.html" title="Abrir casos financeiros que precisam de conferência">📥 Caixa de Revisão</a>
+      <a class="btn b-warn" href="revisao.html?v=20261221-3" title="Abrir casos financeiros que precisam de conferência">📥 Caixa de Revisão</a>
       <a class="btn b-pri" href="juros.html?v=20261216-1" title="Buscar juros, multas e pagamentos em atraso por período">🔎 Juros e Atrasos</a>
       <button class="btn" onclick="sair()">Sair</button>
     </div>
@@ -225,7 +225,7 @@ async function carregar() {
       carregarCruzamentos(),
       carregarParcelas(de, ate),
     ]);
-    REMOV = remov; CRZ = cruz; CARREGADO_EM = new Date(); carregarFolhas();
+    REMOV = remov; CRZ = cruz; CRZ.origem=cruz.lista; DC=null; dcArquivo=[]; CARREGADO_EM = new Date(); carregarFolhas();
     const corpo = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(corpo.erro || ('Falha ' + resp.status));
     const vinc = A.vincularParcelas(corpo.dados || [], parc.lista);
@@ -234,7 +234,7 @@ async function carregar() {
     $('corpo').innerHTML = `<div class="carregando"><div class="spin"></div>Cruzando ${n0(DADOS.length)} títulos…</div>`;
     await new Promise(r => setTimeout(r, 30));
     analisar();
-    $('info').textContent = `vencimentos de ${dBRa(de)} a ${dBRa(ate)} · ${n0(DADOS.length)} títulos · ${VINC.erro ? '⚠ NF e parcela não carregaram' : `NF/parcela ligada em ${n0(VINC.casados)}`} · atualizado às ${new Date().toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'})}`;
+    $('info').textContent = `vencimentos de ${dBRa(de)} a ${dBRa(ate)} · ${n0(DADOS.length)} títulos · ${VINC.erro ? '⚠ NF e parcela não carregaram' : `Parcelas vinculadas sem ambiguidade em ${n0(VINC.casados)}`} · atualizado às ${new Date().toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'})}`;
     $('bExp').disabled = false; $('bRel').disabled = false;
   } catch (e) {
     $('corpo').innerHTML = `<div class="aviso"><b>Não foi possível carregar.</b> ${esc(e.message || e)}</div>`;
@@ -244,7 +244,7 @@ async function carregar() {
 let VINC = {casados: 0, total: 0, erro: ''};
 async function carregarParcelas(de, ate) {
   try {
-    const {data, error} = await sb.rpc('fin_parcelas_nf', {p_de: de, p_ate: ate});
+    const {data, error} = await sb.rpc('fin_parcelas_auditoria_v2', {p_de: de, p_ate: ate});
     if (error) throw error;
     return {lista: data || [], erro: ''};
   } catch (e) { return {lista: [], erro: e.message || String(e)}; }
@@ -267,9 +267,35 @@ async function carregarAnalises() {
     if (data.length < 1000) return out;
   }
 }
+let filtroControle='', pagControle=0;
+function controlesAba() {
+  const lista=[
+    ...dcArquivo.map(c=>({ref:'Comprovante',nome:c.fornecedor,det:(c.nivel==='PAGO_A_MAIS' && c.prova?.startsWith('mesmo código')?'Código repetido · '+(c.pagamentos?.[0]?.codigo_barras||'')+' · ':'')+brl(c.valor)+' × '+c.qtd+' · '+(c.datas||[]).map(dBRa).join(', ')+' · '+(c.pagamentos||[]).map(p=>p.arquivo+' pág. '+p.pagina).join(' / '),acao:'',sit:'Fora da fila'})),
+    ...R.controles.map((o,i)=>({ref:o.regra,nome:o.fornecedor,motivo:o.nome,det:o.detalhe,acao:'abrir('+(-1-i)+')',sit:SIT[o.sit]||o.sit})),
+    ...(CRZ.controles||[]).map(c=>({ref:c.tipo,nome:c.pessoa,motivo:AP.CRUZ[c.tipo]?.titulo||c.tipo,det:c.detalhe,acao:'verCruzamento('+Number(c.id)+')',sit:'Consulta'}))
+  ];
+  const q=semAc(filtroControle).toLowerCase().trim().split(/\s+/);
+  const L=lista.filter(x=>q.every(w=>semAc([x.ref,x.nome,x.motivo,x.det,x.sit].join(' ')).toLowerCase().includes(w)));
+  const pags=Math.max(1,Math.ceil(L.length/80));pagControle=Math.min(pagControle,pags-1);
+  $('corpo').innerHTML=`<h2>Consulta de sinais · fora dos apontamentos</h2>
+  <div class="explica">Aqui ficam coincidências, controles estatísticos, registros já tratados e casos sem confirmação suficiente. As descrições vêm das regras originais. Não representam perdas comprovadas. Selecione uma ocorrência para ver o detalhe. Para incluir os comprovantes fora da fila, abra Duplicidade nos comprovantes antes de consultar.</div>
+  <div class="row" style="gap:8px;margin:12px 0"><input id="filtrarControle" type="search" placeholder="Título, fornecedor, regra ou situação" value="${esc(filtroControle)}" onkeydown="if(event.key==='Enter')buscarControle()"><button class="btn" onclick="buscarControle()">Filtrar</button>
+  <button class="btn" ${!pagControle?'disabled':''} onclick="pagControle--;render()">Anterior</button> ${pagControle+1}/${pags} · ${n0(L.length)} registros <button class="btn" ${pagControle+1>=pags?'disabled':''} onclick="pagControle++;render()">Próxima</button></div>
+  <div class="tw"><table><tr><th>Regra</th><th>Fornecedor ou pessoa</th><th>Descrição original para conferência</th><th>Situação</th></tr>${L.slice(pagControle*80,pagControle*80+80).map(x=>`<tr class="clic" onclick="${x.acao}"><td>${esc(x.ref)}</td><td>${esc(x.nome)}</td><td style="white-space:normal">${esc(x.det||x.motivo)}</td><td>${esc(x.sit)}</td></tr>`).join('')}</table></div>`;
+}
+window.buscarControle=()=>{filtroControle=$('filtrarControle').value;pagControle=0;render()};
+const ocorrenciaPorIndice=n=>n<0?R.controles[-1-n]:R.ocorrencias[n];
+function aplicarEvidencias(){
+  A.selecionar(R,ANAL);
+  if(CRZ.origem){
+    const x=AP.conferirCruzamentos(CRZ.origem,R);
+    CRZ.lista=x.ativos;CRZ.controles=x.controles;
+  }
+  R.controles.forEach((o,i)=>o.n=-1-i);
+}
 function analisar() {
   R = A.analisar(DADOS, {...CFG, removidos: REMOV.lista});
-  R.ocorrencias.forEach((o, n) => { o.n = n; o.sit = ANAL[o.id] ? ANAL[o.id].situacao : 'pendente'; });
+  aplicarEvidencias();
   NOMES = [...new Set(R.titulos.map(t => t.fornecedor))]; NIDX = new Map(NOMES.map((f, i) => [f, i]));
   mapaOcorrenciasPorTitulo();
   gerarApontamentos();
@@ -280,11 +306,11 @@ function analisar() {
 // ---------- abas ----------
 function render() {
   const pend = R.ocorrencias.filter(o => o.sit === 'pendente' || o.sit === 'em_analise').length;
-  const dup = R.ocorrencias.filter(o => o.dup && (o.sit === 'pendente' || o.sit === 'em_analise') && o.sev !== 'baixa').length;
-  const abas = [['painel', 'Painel'], ['apontamentos', '📋 Apontamentos', APT.apontamentos.filter(a => a.sev === 'alta').length], ['cruzamentos', '🔗 Cruzamentos RH/Crediário', CRZ.lista ? CRZ.lista.length : null], ['duplicidade', '🕵️ Agente de Duplicidade', dup], ['comprovantes', '🧾 Duplicidade nos comprovantes', DC ? DC.length : null], ['ocorrencias', 'Caixa de divergências', pend], ['fornecedores', 'Risco por fornecedor', R.riscoFornecedor.length], ['funcionarios', '👥 Funcionários · Folha × Por fora', FUNCS().length], ['descnaoaprov', '🏷 Descontos não aproveitados', DSC.n], ['despesas', '💸 Despesas'], ['descontos', '🏷 Descontos e observações', R.ocorrencias.filter(o => o.regra === 'R20' || o.regra === 'R22').length], ['centros', 'Centros de custo'], ['busca', '🔎 Busca de títulos']];
+  const dup = (CRZ.lista||[]).filter(c=>c.tipo==="SAL_NF_PAGA_EM_DUPLICIDADE").length + R.ocorrencias.filter(o => o.dup && (o.sit === 'pendente' || o.sit === 'em_analise') && o.sev !== 'baixa').length;
+  const abas = [['painel', 'Painel'], ['apontamentos', '📋 Apontamentos', APT.apontamentos.filter(a => a.sev === 'alta').length], ['cruzamentos', '🔗 Cruzamentos RH/Crediário', CRZ.lista ? CRZ.lista.length : null], ['duplicidade', '🕵️ Agente de Duplicidade', dup], ['comprovantes', '🧾 Duplicidade nos comprovantes', DC ? DC.length : null], ['ocorrencias', 'Caixa de divergências', pend], ['fornecedores', 'Risco por fornecedor', R.riscoFornecedor.length], ['funcionarios', '👥 Folha × Contas a pagar', FUNCS().length], ['descnaoaprov', '🏷 Descontos estimados', DSC.n], ['despesas', '💸 Despesas'], ['descontos', '🏷 Descontos e observações', R.ocorrencias.filter(o => o.regra === 'R20' || o.regra === 'R22').length], ['centros', 'Centros de custo'], ['busca', '🔎 Busca de títulos'], ['controles','Consulta de sinais']];
   $('tabs').innerHTML = abas.map(([k, t, c]) => `<button class="${ABA === k ? 'on' : ''}" onclick="aba('${k}')">${t}${c != null ? `<span class="cnt">${n0(c)}</span>` : ''}</button>`).join('')
     + `<span style="flex:1"></span><button title="Imprimir ou salvar em PDF exatamente o que está na tela (com a busca e os filtros atuais)" onclick="imprimirTela()">🖨 Imprimir tela</button><button title="Baixar as tabelas desta tela em Excel" onclick="excelTela()">⬇ Excel da tela</button>`;
-  ({painel, apontamentos: apontamentosAba, funcionarios: funcionariosAba, descnaoaprov: descontosNaoAprovAba, cruzamentos: cruzamentosAba, duplicidade: duplicidadeAba, comprovantes: comprovantesAba, ocorrencias, fornecedores, despesas: despesasAba, descontos: descontosAba, centros, busca, regras})[ABA]();
+  ({painel, controles:controlesAba, apontamentos: apontamentosAba, funcionarios: funcionariosAba, descnaoaprov: descontosNaoAprovAba, cruzamentos: cruzamentosAba, duplicidade: duplicidadeAba, comprovantes: comprovantesAba, ocorrencias, fornecedores, despesas: despesasAba, descontos: descontosAba, centros, busca, regras})[ABA]();
   hidratarFotos();
 }
 window.aba = k => { ABA = k; render(); window.scrollTo(0, 0); };
@@ -294,34 +320,15 @@ window.aba = k => { ABA = k; render(); window.scrollTo(0, 0); };
 // (tabela fin_duplicidade_comprovantes, gravada pela auditoria de 21/10/2026). PAGO_A_MAIS = mesmo código de barras pago de novo
 // ou mais pagamentos no banco do que títulos no Sallamo; SUSPEITA = mesmo favorecido/valor/dia sem documento que diferencie;
 // EXPLICADO = um título distinto no Sallamo para cada pagamento. As fotos vêm de fin_comprovantes (achadas pela autenticação).
+let dcArquivo=[];
 let DC = null, dcTotal=0, dcBusy=false;
-const DC_SIT = ['a conferir no extrato', 'confirmado: pago em duplicidade', 'devolvido pelo fornecedor/banco', 'descartado: pagamentos distintos'];
-const dcCent = v => Math.round(Number(v)*100);
-const dcSoma = xs => xs.reduce((s,x)=>s+dcCent(x),0);
-const dcDoc = x => String(x||'').replace(/\D/g,'');
-const dcNome = x => String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
-function dcAvaliar(c, dados) {
-  if(c.nivel!=='PAGO_A_MAIS' || DC_SIT.slice(2).includes(c.situacao) || (c.revisao_status && c.revisao_status!=='pendente')) return null;
-  const ps=c.pagamentos||[], palavra=dcNome(c.fornecedor).split(' ').filter(w=>w.length>=5 && !['INDUSTRIA','COMERCIO','CALCADOS','DISTRIBUIDORA','CENTRO','GRAFICA','SERVICOS','LTDA'].includes(w))[0];
-  if(!palavra || ps.length<2 || !ps.every(p=>dcCent(p.valor)===dcCent(c.valor) && dcNome(p.favorecido).split(' ').includes(palavra))) return null;
-  const ids=ps.map(p=>String((p.autenticacoes||[])[0]||p.id_pix||'').toUpperCase());
-  if(ids.some(a=>a.length<12)||new Set(ids).size!==ps.length) return null;
-  const banco=dados.banco.filter(b=>b.caso===c.id && b.ref && dcNome(b.memo).split(' ').includes(palavra) && dcCent(b.valor)===dcCent(c.valor));
-  if(new Set(banco.map(b=>b.ref)).size!==ps.length || banco.length!==ps.length) return null;
-  const ts=dados.titulos.filter(t=>t.caso===c.id);
-  const barra=ps[0].codigo_barras;
-  const repetido=/^(?:\d{44}|\d{47,48})$/.test(barra) && ps.every(p=>p.codigo_barras===barra && ['boleto','convenio'].includes(p.tipo));
-  const pix=ps.every(p=>p.tipo==='pix' && p.id_pix && p.data===ps[0].data) && new Set(ps.map(p=>p.id_pix)).size===ps.length;
-  const divergencia=pix && ts.some(t=>t.matches===1 && dcDoc(c.documento).length===14 && dcDoc(t.doc).length===14 && dcDoc(t.doc)!==dcDoc(c.documento)) &&
-    banco.some(b=>b.valores.length && (dcSoma(b.valores)!==dcCent(b.valor) || !ps.some((p,i)=>ts.filter(t=>t.pos===i+1).map(t=>dcCent(t.valor)).sort().join()===b.valores.map(dcCent).sort().join())));
-  if(!repetido && !divergencia) return null;
-  return {...c,ts,banco,repetido};
-}
+const {DC_SIT,dcAvaliar,dcCent,dcDoc,dcSoma}=A;
 async function carregarDC() {
   const [a,b]=await Promise.all([sb.from('fin_duplicidade_comprovantes').select('*').order('valor_a_mais',{ascending:false}),sb.rpc('fin_dc_composicao')]);
   if(a.error||b.error||!a.data||!b.data) throw Error('Falha ao obter evidências');
   dcTotal=a.data.length;
   DC=a.data.map(c=>dcAvaliar(c,b.data)).filter(Boolean);
+  dcArquivo=a.data.filter(c=>!DC.some(d=>d.id===c.id));
 }
 function dcDetalhe(c,p,i) {
   const ts=c.ts.filter(t=>t.pos===i+1);
@@ -348,6 +355,7 @@ async function comprovantesAba() {
   }
   $('corpo').innerHTML=`<h2>Comprovantes · ${DC.length} apontamento(s) com evidência</h2>
   <p class="small">${dcTotal} casos analisados · ${dcTotal-DC.length} fora da lista. Exigimos autenticações distintas e débitos com referências diferentes, valor igual e nome compatível nas datas dos comprovantes. Também exigimos linha digitável repetida ou divergência de composição e CNPJ no PIX. A ausência de evidência não encerra a revisão.</p><button class="btn" onclick="dcRecarregar()">Atualizar evidências</button>
+  <p class="small">Há ${dcArquivo.filter(c=>c.nivel==='PAGO_A_MAIS' && c.prova?.startsWith('mesmo código')).length} casos de código repetido fora da lista principal. A falta de extrato compatível não descarta o risco. <button class="btn" onclick="filtroControle='Comprovante código repetido';pagControle=0;aba('controles')">Conferir registros</button></p>
   ${DC.map(c=>`<div class="card" style="margin-bottom:16px">
   <h3>${esc(c.fornecedor)} · ${esc(c.documento)} · ${brl(c.valor)} × ${c.pagamentos.length}</h3>
   <b>${c.repetido?'Boleto ou convênio repetido · verificar possível duplicidade':'Divergência de conciliação PIX · conferir a destinação dos pagamentos'}</b>
@@ -365,7 +373,7 @@ window.dcSituacao = async (id, s) => {
   const {error} = await sb.from('fin_duplicidade_comprovantes').update({situacao: s}).eq('id', id);
   if (error) return toast('Erro ao salvar: ' + error.message);
   const c = DC.find(x => x.id === id); if (c) c.situacao = s;
-  if (DC_SIT.slice(2).includes(s)) { DC=DC.filter(x=>x.id!==id); render(); }
+  if (DC_SIT.slice(2).includes(s)) { DC=null; render(); }
   toast('Situação salva.');
 };
 // As fotos foram anexadas aos títulos do Sallamo com a autenticação na observação; acha-se por ela.
@@ -391,13 +399,13 @@ window.dcFotos = async (id, btn) => {
 // R29 título que sumiu do Sallamo, R13 conta sensível. R17 (datas incoerentes) é dado incoerente → F04.
 function MACROS() {
   const base = [
-    {k:'F01', nome:'Pagamento em duplicidade', regras:['R01','R02','R23','R26'], sev:'alta'},
+    {k:'F01', nome:'Possível duplicidade', regras:['R01','R02','R23','R26'], sev:'alta'},
     {k:'F02', nome:'Pagamento divergente', regras:['R03','R20','R22'], sev:'alta'},
-    {k:'F03', nome:'Pagamento sem comprovação', regras:['R27','R28','R29','R13'], sev:'alta'},
+    {k:'F03', nome:'Rastreabilidade de pagamentos', regras:['R27','R28','R29','R13'], sev:'alta'},
     {k:'F04', nome:'Dados / status incoerentes', regras:['R04','R05','R17','R18'], sev:'media'},
   ];
   const usadas = base.flatMap(m => m.regras);
-  return [...base, {k:'F05', nome:'Anomalia financeira', regras:Object.keys(A.REGRAS).filter(k => !usadas.includes(k)), sev:'media'}];
+  return [...base, {k:'F05', nome:'Prevenção e outras conferências', regras:Object.keys(A.REGRAS).filter(k => !usadas.includes(k)), sev:'media'}];
 }
 function painel() {
   const I = R.indicadores, oc = R.ocorrencias;
@@ -409,7 +417,7 @@ function painel() {
   const macroDefs = MACROS();
   const porRegra = macroDefs.map(m => { const g = oc.filter(o => m.regras.includes(o.regra)); return {...m, n:g.length, alta:g.filter(o => o.sev === 'alta').length, v:g.reduce((s,o)=>s+o.impacto,0), pend:g.filter(o => o.sit === 'pendente' || o.sit === 'em_analise').length}; });
   const maxMes = Math.max(...I.porMes.map(m => m.v), 1), maxAg = Math.max(...I.aging.map(a => a.valor), 1);
-  $('corpo').innerHTML = `${parecerHTML(true)}
+  $('corpo').innerHTML = `<div class="explica"><b>Apontamentos com evidência</b> · ${n0(R.ocorrencias.length)} ocorrências e ${n0((CRZ.lista||[]).length)} cruzamentos. Valores em análise podem se sobrepor e não representam prejuízo confirmado. <button class="btn" onclick="aba(\'controles\')">Consulta de sinais</button></div>${parecerHTML(true)}
   ${R.baseNova ? '' : `<div class="aviso"><b>Base parcial.</b> NF e nº da parcela vêm da rota nova do Sallamos; falta o ID do pagamento e a linha do extrato em cada baixa:
     duplicidade aqui é <b>indício</b> para conferir no banco, e "pagamento sem extrato" (R27/R28) só liga com a API nova (Gestão de API).
     Títulos que sumiram do Sallamo (R29) já são vigiados pela comparação das consultas guardadas${REMOV.erro ? ` — <b>não carregou agora:</b> ${esc(REMOV.erro)}` : ` (${n0(REMOV.lista.length)} no período)`}.</div>`}
@@ -424,7 +432,7 @@ function painel() {
     ${kpi('Dinheiro em risco', brlK(risco), 'duplicidade (R01 + Agente + extrato) + pago a maior + fracionamento + pago que sumiu do Sallamo', 'k-bad', `smartCard('risco')`)}
     ${kpi('Confirmadas irregulares', n0(irreg.length), brl(irreg.reduce((s, o) => s + o.impacto, 0)), 'k-pur', `smartCard('irreg')`)}
     ${kpi('Concentração top 10', I.pctTop10.toLocaleString('pt-BR') + '%', `HHI ${n0(I.hhi)} · ${I.hhi > 1500 ? 'concentrado' : 'pulverizado'}`, '', `smartCard('top10')`)}
-    ${kpi('Descontos não aproveitados', brlK(DSC.valor), DSC.n ? `${n0(DSC.n)} fornecedor(es) · ${n0(DSC.parcelas)} parcela(s) pagas sem o desconto` : (CRZ.lista ? 'nenhum caso no último cruzamento' : 'cruzamentos não carregados'), DSC.n ? 'k-bad' : 'k-ok', `aba('descnaoaprov')`)}
+    ${kpi('Descontos estimados', brlK(DSC.valor), DSC.n ? `${n0(DSC.n)} fornecedor(es) · ${n0(DSC.parcelas)} parcela(s) pagas sem o desconto` : (CRZ.lista ? 'nenhum caso no último cruzamento' : 'cruzamentos não carregados'), DSC.n ? 'k-bad' : 'k-ok', `aba('descnaoaprov')`)}
     ${kpi('Funcionários · folha × por fora', n0(FUNCS().length), `pessoas do RH com pagamento pelo contas a pagar · ${brlK(FUNCS().reduce((s, p) => s + p.porFora, 0))} por fora`, FUNCS().length ? 'k-warn' : 'k-ok', `aba('funcionarios')`)}
   </div>
   ${conferenciaHTML()}
@@ -719,7 +727,7 @@ function removidoHTML(x) {
     <div class="small mut" style="margin-top:6px">O que conferir: quem excluiu ou trocou o título no Sallamo (o Sallamo não guarda o histórico — peça o log ao suporte), se o pagamento saiu no extrato e para qual favorecido.</div>`;
 }
 window.abrir = async n => {
-  const o = R.ocorrencias[n]; if (!o) return; const id = o.id;
+  const o = ocorrenciaPorIndice(n); if (!o) return; const id = o.id;
   const a = ANAL[id] || {};
   $('mBody').innerHTML = `<div class="x row"><button class="btn" onclick="relatorioOcorrencia(${n})">🖨 Imprimir</button><button class="btn" onclick="fechar()">✕</button></div>
     <div class="row" style="padding-right:150px">${sevChip(o.sev)}<b>${o.regra} · ${esc(o.nome)}</b>${sitChip(o.sit)}</div>
@@ -730,9 +738,9 @@ window.abrir = async n => {
     ${A.REGRAS[o.regra].volume && o.regra !== 'R10' ? `<div class="small mut" style="margin-top:6px">ℹ️ ${brl(o.impacto)} é o valor <b>analisado</b> por esta regra — não é valor pago em duplicidade nem perda. Para duplicidade veja a aba 🕵️ Agente de Duplicidade.</div>` : ''}
     ${o.benford ? `<div style="max-width:420px;margin-top:10px">${benfordSVG(o.benford)}</div><div class="leg"><span><i style="background:var(--pri)"></i>observado</span><span><i style="background:var(--warn)"></i>esperado (Benford)</span></div>${explicaBenford(o)}` : ''}
     ${o.dup ? `<h2>🕵️ Agente de Duplicidade · ${confChip(o.dup)}</h2>${sinaisHTML(o.dup)}
-      <div class="row" style="margin-top:8px">${o.dup.excesso ? `<span class="chip sv-alta">Pago a mais: ${brl(o.dup.excesso)}</span>` : ''}</div>
+      <div class="row" style="margin-top:8px">${o.dup.excesso ? `<span class="chip sv-alta">Valor a conferir: ${brl(o.dup.excesso)}</span>` : ''}</div>
       <h2>Comparativo lado a lado</h2>${comparativo(o.titulos)}<h2>📎 Comprovantes</h2>${fotosComp(o.titulos)}` : ''}
-    ${o.prev ? `<h2>🛑 Prevenção · ${o.prev.pagos ? 'o outro já foi PAGO — não pague este' : 'lançado 2× em aberto — cancele um'}</h2><div class="row"><span class="chip ${o.prev.pagos ? 'sv-alta' : 'sv-media'}">Evitar pagar ${brl(o.prev.evitavel)}</span></div><h2>Comparativo lado a lado</h2>${comparativo(o.titulos)}<h2>📎 Comprovantes</h2>${fotosComp(o.titulos)}` : ''}
+    ${o.prev ? `<h2>🛑 Prevenção · ${o.prev.pagos ? 'outro título pago · conferir XML' : 'dois lançamentos em aberto · conferir XML'}</h2><div class="row"><span class="chip ${o.prev.pagos ? 'sv-alta' : 'sv-media'}">Conferir ${brl(o.prev.evitavel)}</span></div><h2>Comparativo lado a lado</h2>${comparativo(o.titulos)}<h2>📎 Comprovantes</h2>${fotosComp(o.titulos)}` : ''}
     ${!o.dup && !o.prev && o.regra === 'R02' ? `<h2>📎 Comprovantes / nota</h2>${fotosComp(o.titulos)}` : ''}
     ${o.benford ? (() => { const sub = o.titulos.filter(i => A.primeiroDigito(R.titulos[i].valorPago) === o.benford.pior.d); return `<h2>Pagamentos que começam com ${o.benford.pior.d} (${n0(sub.length)})</h2>${tabTitulos(sub)}`; })() : ''}
     ${o.removido ? removidoHTML(o.removido) : `<h2>Títulos envolvidos (${n0(o.titulos.length)})</h2>${tabTitulos(o.titulos)}`}
@@ -748,13 +756,13 @@ window.abrir = async n => {
   if (data && data.length) $('aHist').innerHTML = '<b>Histórico</b><br>' + data.map(h => `${new Date(h.em).toLocaleString('pt-BR')} · ${esc(h.usuario || '')} · ${SIT[h.situacao] || h.situacao}${h.comentario ? ' — ' + esc(h.comentario) : ''}`).join('<br>');
 };
 window.salvar = async (n, situacao) => {
-  const o = R.ocorrencias[n], id = o.id;
+  const o = ocorrenciaPorIndice(n), id = o.id;
   const comentario = $('aCom').value.trim();
   if ((situacao === 'justificada' || situacao === 'irregular') && !comentario) return toast('Escreva o comentário: a justificativa/evidência é obrigatória.');
   const {data, error} = await sb.from('fin_analises').upsert({ocorrencia_id: id, regra: o.regra, situacao, comentario, fornecedor: o.fornecedor.slice(0, 300), valor: o.impacto, detalhe: o.detalhe.slice(0, 1000)}).select().single();
   if (error) return toast('Erro ao salvar: ' + error.message);
   ANAL[id] = data; o.sit = situacao;
-  toast('Análise registrada.'); fechar(); render();
+  toast('Análise registrada.'); fechar(); analisar();
 };
 window.fechar = () => $('modal').classList.add('hidden');
 document.addEventListener('keydown', e => { if (e.key === 'Escape') fechar(); });
@@ -874,7 +882,7 @@ window.relatorioBanco = () => {
     <tr class="tot"><td colspan="3">TOTAL (alta + média)</td><td class="n">${brl(r.achados.filter(a => a.sev === 'alta' || a.sev === 'media').reduce((s, a) => s + (a.valor || 0), 0))}</td></tr></table>`);
 };
 
-// ---------- ❓ Já houve pagamento em duplicidade? (resposta direta) ----------
+// ---------- ❓ Títulos com evidência de repetição (resposta direta) ----------
 // Conferência: mesmo fornecedor + mesmo TÍTULO + mesmo VENCIMENTO (a parcela) + mesmo valor. Parcelas diferentes pagas no mesmo dia
 // não são duplicidade. A API não manda nº da NF/parcela nem comprovante: o que aparece aqui é SUSPEITA a conferir com o comprovante.
 const TIPO_EXATA = {parcela: ['mesma parcela 2×', 'sv-alta'], titulos: ['títulos diferentes', 'sv-alta'], mercadoria: ['notas de mercadoria', 'sv-media'], itens: ['itens iguais', 'sv-baixa']};
@@ -886,14 +894,14 @@ function vereditoDup() {
   const sim = fortes.length > 0;
   const linha = (rot, n, valor, ruim, extra) => `<tr><td class="small">${rot}</td><td class="num b" style="color:${n ? (ruim ? '#fca5a5' : '#fcd34d') : '#86efac'}">${n ? n0(n) : '✓ nenhum'}</td><td class="num">${n && valor ? brl(valor) : '—'}</td><td class="small mut">${extra || ''}</td></tr>`;
   return `<div class="card" style="margin-top:12px;border-color:${sim ? 'rgba(239,68,68,.55)' : 'rgba(34,197,94,.45)'}">
-    <div class="b" style="font-size:15px">❓ Já houve pagamento em duplicidade? <span class="small mut" style="font-weight:500">— mesmo fornecedor + mesmo nº do título + mesmo vencimento + mesmo valor, os dois PAGOS</span></div>
-    <div style="font-size:22px;font-weight:800;margin-top:8px;color:${sim ? '#fca5a5' : '#86efac'}">${sim ? `⚠ ${n0(fortes.length)} suspeita(s) para conferir com o comprovante — até ${brl(soma(fortes))} podem ter saído a mais` : '✅ Nenhuma suspeita forte no período analisado'}</div>
+    <div class="b" style="font-size:15px">❓ Já houve pagamento em duplicidade? <span class="small mut" style="font-weight:500">— conferência documental do período</span></div>
+    <div style="font-size:22px;font-weight:800;margin-top:8px;color:${sim ? '#fca5a5' : '#86efac'}">${sim ? `⚠ ${n0(fortes.length)} suspeita(s) para conferir com o comprovante — até ${brl(soma(fortes))} podem ter saído a mais` : 'Nenhum caso atende a esta regra de repetição'}</div>
     <div class="small mut">Período carregado: ${esc($('info').textContent.split(' · ')[0])} · ${n0(E.pagos)} pagamentos conferidos. <b>Confirmado só com os dois comprovantes (ou o extrato)</b>: anexe as fotos no caso e marque <b>Irregular</b>. Para ver o histórico todo, escolha <b>Tudo (2024 → 2027)</b> e clique em Analisar.</div>
     <div class="tw" style="margin-top:10px"><table><tr><th>Verificação</th><th class="num">Casos</th><th class="num">Valor</th><th></th></tr>
       ${linha('<b>Mesma parcela paga 2×</b>: mesmo título e mesmo vencimento baixados em datas diferentes, somando mais que a parcela', E.mesmaParcela.length, soma(E.mesmaParcela), true, 'suspeita forte')}
       ${linha('<b>Títulos diferentes</b>: mesmo fornecedor, valor, vencimento e loja, os dois pagos', E.titulosDiferentes.length, soma(E.titulosDiferentes), true, 'nota lançada 2×? — conferir NF e comprovantes')}
       ${linha('<b>Prevenção</b>: título a pagar que repete um já pago ou outro em aberto (segurar antes de pagar)', evit.length, soma(evit.map(o => o.prev), 'evitavel'), false, 'lista abaixo')}
-      <tr><td colspan="4" class="small mut" style="padding-top:10px"><b>Conferido e descartado — NÃO é duplicidade</b> (não entra na conta):</td></tr>
+      <tr><td colspan="4" class="small mut" style="padding-top:10px"><b>Outros padrões sem evidência suficiente</b> (não entra na conta):</td></tr>
       ${[['Parcelas diferentes do mesmo título pagas no mesmo dia (ex.: adiantamento diário)', E.parcelasMesmoDia, E.parcelasMesmoDiaValor, 'vencimentos diferentes'],
         ['Itens iguais dentro do mesmo título (uma linha por maquininha, funcionário, loja…)', E.itensIguais.length, soma(E.itensIguais, 'aConferir'), 'mesma nota, uma baixa — se estiverem numa loja só, veja R25 (centro de custo)'],
         ['Notas de mercadoria com o mesmo valor e vencimento', E.mercadoria.length, soma(E.mercadoria), 'pedidos iguais da mesma grade — conferir o nº das NFs na entrada'],
@@ -938,6 +946,10 @@ window.relatorioExata = () => {
     <table><tr class="tot"><td>TOTAL suspeitas fortes (${n0(fortes.length)})</td><td class="n">pode ter saído a mais ${brl(soma(fortes))}</td></tr></table>`);
 };
 
+function painelNFs(){
+  const notas=(CRZ.lista||[]).filter(c=>c.tipo==='SAL_NF_PAGA_EM_DUPLICIDADE');
+  return notas.length?`<div class="card"><b>NF em compras distintas · ${notas.length} para conferir nos cruzamentos</b><p class="small">Mesmo CNPJ, NF, competência, centro e valor. Vencimentos podem diferir. Confirme a série, os pagamentos e o XML.</p>${notas.map(c=>`<button class="btn" onclick="verCruzamento(${Number(c.id)})">${esc(c.pessoa)} · ${esc(c.detalhe.split(' em compras')[0])} · ${brl(c.valor)}</button>`).join(' ')}</div>`:'';
+}
 function duplicidadeAba() {
   const a = casosDup(), POR = 30, pags = Math.max(1, Math.ceil(a.length / POR));
   DP.pag = Math.min(DP.pag, pags - 1);
@@ -950,6 +962,7 @@ function duplicidadeAba() {
   $('corpo').innerHTML = `<div class="aviso" style="border-color:var(--bad);background:rgba(239,68,68,.07)"><b>Regra:</b> só é <b>duplicidade</b> quando o mesmo dinheiro foi <b>PAGO</b> duas vezes (os dois eventos com pagamento).
     Título <b>Renegociado</b> (substituído por outro), cancelado, estornado ou ainda em aberto <b>não</b> é duplicidade — os em aberto repetidos ficam na seção <b>🛑 Prevenção</b>, para segurar antes de pagar.</div>
   ${vereditoDup()}
+  ${painelNFs()}
   <details class="explica" style="margin-top:12px"><summary style="cursor:pointer"><b>🕵️ Como o Agente de Duplicidade trabalha</b> <span class="small mut">(clique para ver)</span></summary>
     Ele junta os <b>pagamentos</b> com o <b>mesmo valor exato</b> para o <b>mesmo fornecedor ou pessoa</b> (mesmo com grafia diferente no cadastro) e procura o mesmo dinheiro saindo de novo:
     em <b>títulos diferentes da mesma loja</b> repetindo o documento (mesmo vencimento, ou mesma competência na mesma conta) em <b>até ${R.cfg.dupJanela} dias</b>, na <b>mesma parcela</b> baixada de novo e, na <b>folha</b> (pensão, salário, vale-transporte, Uber, reembolso, ajuda de custo…), na <b>mesma competência</b>.
@@ -972,11 +985,11 @@ function duplicidadeAba() {
   </div>
   ${campoBusca('DP', DP.q)}
   <h2>💸 Suspeitas de pagamento em duplicidade (conferir com o comprovante)</h2>
-  <div class="small mut" style="margin-top:8px">${n0(a.length)} caso(s) · pago a mais <b>${brl(soma(a, 'excesso'))}</b></div>
+  <div class="small mut" style="margin-top:8px">${n0(a.length)} caso(s) · valor a conferir <b>${brl(soma(a, 'excesso'))}</b></div>
   <div class="dgrid">${pg.map(cardDup).join('') || '<div class="carregando">Nenhum caso de duplicidade com esses filtros. 🎉</div>'}</div>
   ${pags > 1 ? `<div class="pag"><button class="btn" ${DP.pag ? '' : 'disabled'} onclick="DP.pag--;render();window.scrollTo(0,0)">‹ Anterior</button><span class="small mut">página ${DP.pag + 1} de ${pags}</span><button class="btn" ${DP.pag < pags - 1 ? '' : 'disabled'} onclick="DP.pag++;render();window.scrollTo(0,0)">Próxima ›</button></div>` : ''}
   <h2>🛑 Prevenção — títulos a pagar repetidos (ainda não é duplicidade)</h2>
-  <div class="small mut">Título <b>em aberto</b> (a vencer, previsto, vencido) que repete outro do mesmo fornecedor e valor. <span class="chip sv-alta">Alta</span> = o outro <b>já foi pago</b>: não pague este. <span class="chip sv-media">Média</span> = lançado 2× em aberto: cancele um. Renegociado e cancelado não entram.</div>
+  <div class="small mut">Mesma NF, parcela, CNPJ, competência, centro e valor. Compare a série, o XML e os vencimentos antes de decidir. Pagamentos futuros podem corresponder a obrigações diferentes.</div>
   <div class="tw" style="margin-top:8px;max-height:460px;overflow:auto"><table><tr><th>Grav.</th><th>Fornecedor</th><th>O que fazer</th><th>Títulos (situação)</th><th class="num">Evitar pagar</th><th>Análise</th></tr>
     ${prev.map(o => `<tr class="clic" onclick="abrir(${o.n})"><td>${sevChip(o.sev)}</td><td class="small b">${esc(o.fornecedor)}<br><span class="mut" style="font-weight:400">${esc(o.cc || '')}</span></td>
       <td class="small">${o.prev.pagos ? '<b style="color:#fca5a5">Não pagar — já foi pago</b>' : '<b style="color:#fcd34d">Cancelar o lançamento repetido</b>'}</td>
@@ -999,9 +1012,9 @@ window.excelDuplicidade = async () => {
   await carregarXLSX();
   const a = window._dpCasos || [], wb = XLSX.utils.book_new();
   const casos = a.map((o, i) => ({Caso: i + 1, Regra: o.regra, Confiança: o.dup.nota, Fornecedor: o.fornecedor, Valor: o.dup.valor, Vezes: o.dup.n, Pagos: o.dup.pagos,
-    'Pago a mais': o.dup.excesso, Situações: [...new Set(o.titulos.map(i => R.titulos[i].status))].join(', '), 'Motivos (a favor)': o.dup.sinais.join(' | '), 'Pode explicar': o.dup.alivios.join(' | '),
+    'Valor a conferir': o.dup.excesso, Situações: [...new Set(o.titulos.map(i => R.titulos[i].status))].join(', '), 'Motivos (a favor)': o.dup.sinais.join(' | '), 'Pode explicar': o.dup.alivios.join(' | '),
     Códigos: [...new Set(o.titulos.map(i => R.titulos[i].codigo))].join(', '), Análise: SIT[o.sit], Comentário: (ANAL[o.id] || {}).comentario || ''}));
-  casos.push({Caso: 'TOTAL', 'Pago a mais': r2(a.reduce((s, o) => s + o.dup.excesso, 0))});
+  casos.push({Caso: 'TOTAL', 'Valor a conferir': r2(a.reduce((s, o) => s + o.dup.excesso, 0))});
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(casos), 'Casos');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(a.flatMap((o, k) => [...new Set(o.titulos)].map((i, j) => ({Caso: k + 1, Evento: LETRA(j), ...linhaTitulo(R.titulos[i])})))), 'Eventos lado a lado');
   XLSX.writeFile(wb, `duplicidades_${$('fDe').value}_a_${$('fAte').value}.xlsx`);
@@ -1180,7 +1193,7 @@ function apontamentosAba() {
   $('corpo').innerHTML = `${parecerHTML(false)}
   <h2>Apontamentos · do mais grave ao menos grave</h2>
   <div class="explica"><b>Como ler.</b> <b>Comprovado no dado</b> = o fato está no próprio registro (não depende de interpretação). <b>Indício</b> = padrão suspeito: só vira irregularidade com uma 2ª prova (extrato, NF, comprovante, TRCT). <b>Ponto de controle</b> = amostragem, não é erro por si só. Nenhum caso é acusação antes da análise.</div>
-  <div class="row" style="margin:12px 0">${[['', `Todos (${APT.apontamentos.length})`], ['alta', `Alta (${n(a => a.sev === 'alta')})`], ['comprovado', `Comprovados (${n(a => a.certeza === 'comprovado')})`], ['indicio', `Indícios (${n(a => a.certeza === 'indicio')})`], ['cruz', `Cruzamentos RH/Crediário (${n(a => a.cruzamento)})`], ['func', `Funcionários (${n(a => a.funcionario)})`], ['desc', `Descontos não aproveitados (${n(a => a.desconto)})`]]
+  <div class="row" style="margin:12px 0">${[['', `Todos (${APT.apontamentos.length})`], ['alta', `Alta (${n(a => a.sev === 'alta')})`], ['comprovado', `Comprovados (${n(a => a.certeza === 'comprovado')})`], ['indicio', `Indícios (${n(a => a.certeza === 'indicio')})`], ['cruz', `Cruzamentos RH/Crediário (${n(a => a.cruzamento)})`], ['func', `Funcionários (${n(a => a.funcionario)})`], ['desc', `Descontos estimados (${n(a => a.desconto)})`]]
     .map(([k, t]) => `<button class="btn ${AP_FILTRO === k ? 'on' : ''}" onclick="AP_FILTRO='${k}';render()">${t}</button>`).join('')}
     <span style="flex:1"></span><button class="btn" onclick="relatorioAuditoria()">🖨 PDF</button><button class="btn" onclick="excelPlano()">⬇ Plano de ação (Excel)</button></div>
   ${L.map(a => `<div class="card dcard c-${a.sev}" style="margin-bottom:10px">
@@ -1219,12 +1232,11 @@ const semAc = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUp
 function cruzamentosAba() {
   if (!CRZ.lista) { $('corpo').innerHTML = `<div class="aviso"><b>Os cruzamentos com RH/crediário não carregaram.</b> ${esc(CRZ.erro)}</div>`; return; }
   const L = cruzFiltrados(), tot = L.reduce((s, c) => s + Number(c.valor), 0);
-  const tipos = Object.keys(AP.CRUZ).map(k => ({k, g: AP.CRUZ[k], l: CRZ.lista.filter(c => c.tipo === k)}));
+  const tipos = Object.keys(AP.CRUZ).map(k => ({k, g: AP.CRUZ[k], l: CRZ.lista.filter(c => c.tipo === k)})).filter(t=>t.l.length);
   $('corpo').innerHTML = `<h2>Cruzamentos com as bases do Portal · RH, folha, desligados, crediário</h2>
-  <div class="explica"><b>O que é cruzado.</b> Fornecedores e pagamentos do Sallamo × cadastro de funcionários e desligados (nome completo, só quando o nome pertence a um único CPF — homônimos ficam de fora) e, no crediário, por <b>CPF</b> (certeza total).
-   <b>Crediário:</b> no desligamento todo o saldo tem de ser descontado na rescisão. As baixas que aparecem nos meses seguintes são <b>automáticas no vencimento</b> e não provam cobrança — a prova usada é o desconto "Compra Loja" na folha/rescisão do mês da saída. Recalculado de hora em hora.</div>
+  <div class="explica">Os cruzamentos são indícios para conferência documental. Pagamentos, títulos e parcelas são confrontados com o período carregado. Dados de RH e crediário usam a última atualização disponível. Coincidências de nome ou cadastro ficam em Consulta de sinais.</div>
   <div class="grid" style="margin-top:12px">${tipos.map(t => `<div class="card kpi ${CZ.tipo === t.k ? 'k-pur' : t.l.length ? (t.g.sev === 'alta' ? 'k-bad' : 'k-warn') : 'k-ok'}" onclick="CZ.tipo=CZ.tipo==='${t.k}'?'':'${t.k}';render()">
-    <div class="l">${esc(t.g.titulo)}</div><div class="v">${n0(t.l.length)}</div><div class="n">${brl(t.l.reduce((s, c) => s + Number(c.valor), 0))} · ${esc(AP.CERTEZA[t.g.certeza])}</div></div>`).join('')}</div>
+    <div class="l">${esc(t.g.titulo)}</div><div class="v">${n0(t.l.length)}</div><div class="n">${brl(t.l.reduce((s, c) => s + Number(c.valor), 0))} · ${esc(AP.CERTEZA.indicio)}</div></div>`).join('')}</div>
   <div class="filtros"><input type="search" id="busca-CZ" placeholder="Filtrar por nome, CPF, conta, situação…" value="${esc(CZ.q)}" oninput="CZ.q=this.value;buscaDigitada('CZ')">
     ${CZ.tipo ? `<button class="btn" onclick="CZ.tipo='';render()">✕ ${esc(AP.CRUZ[CZ.tipo].titulo)}</button>` : ''}
     <button class="btn" onclick="relatorioCruzamentos()">🖨 PDF</button><button class="btn" onclick="excelCruzamentos()">⬇ Excel</button></div>
@@ -1236,14 +1248,14 @@ function cruzamentosAba() {
 }
 const mascCPF = c => String(c || '').replace(/\D/g, '').replace(/^(\d{3})\d{3}\d{3}(\d{2})$/, '$1.***.***-$2');
 window.verCruzamento = id => {
-  const c = CRZ.lista.find(x => x.id === id); if (!c) return;
+  const c = CRZ.lista.find(x => x.id === id) || CRZ.controles?.find(x=>x.id===id); if (!c) return;
   const g = AP.CRUZ[c.tipo] || {}, ev = c.evidencia && typeof c.evidencia === 'object' ? c.evidencia : {};
   // evidência pode ser lista, objeto com lista de parcelas (crediário) ou objeto simples (parcelas = quantidade)
   const linhas = Array.isArray(ev) ? ev : Array.isArray(ev.parcelas) ? ev.parcelas : Object.keys(ev).length ? [ev] : [];
   const cols = linhas.length ? Object.keys(linhas[0]) : [];
   const fmt = (k, v) => /valor|pago$/.test(k) ? brl(v) : /^(vencimento|pago_em|data|sumiu_em)$/.test(k) ? dBRa(String(v || '').slice(0, 10)) : esc(v ?? '');
   abrirSmart(`${g.titulo || c.tipo} · ${c.pessoa}`, `${esc(c.detalhe)}`,
-    `${!Array.isArray(ev) && ev.devido != null ? `<div class="grid" style="margin-top:12px">${kpi('Devido na saída', brl(ev.devido), `${n0(linhas.length)} parcela(s)`, 'k-warn')}${kpi('Descontado na rescisão', brl(ev.descontado_rescisao), 'evento Compra Loja no mês da saída', 'k-ok')}${kpi('Faltou descontar', brl(c.valor), ev.readmitido ? 'readmitido' : 'cobrar do ex-funcionário', 'k-bad')}</div>` : ''}
+    `${!Array.isArray(ev) && ev.devido != null ? `<div class="grid" style="margin-top:12px">${kpi('Devido na saída', brl(ev.devido), `${n0(linhas.length)} parcela(s)`, 'k-warn')}${kpi('Descontado na rescisão', brl(ev.descontado_rescisao), 'evento Compra Loja no mês da saída', 'k-ok')}${kpi('Saldo a conferir', brl(c.valor), ev.readmitido ? 'readmitido' : 'verificar descontos e recebimentos posteriores', 'k-bad')}</div>` : ''}
     <div class="explica"><b>Critério.</b> ${esc(g.criterio || '')}<br><b>Recomendação.</b> ${esc(g.recomendacao || '')}<br><b>Responsável.</b> ${esc(g.responsavel || '')}</div>
     ${(g.lado || Array.isArray(ev) && ev.length >= 2 && ev.length <= 8 && !g.desconto) && (Array.isArray(ev) ? ev : [ev]).length ? `<h2>Lado a lado · verde = igual, amarelo = diferente</h2>${ladoALado(Array.isArray(ev) ? ev : [ev])}` : ''}
     ${linhas.length ? `<div class="tw" style="margin-top:12px;max-height:420px;overflow:auto"><table><tr>${cols.map(k => `<th>${esc(k.replace(/_/g, ' '))}</th>`).join('')}</tr>${linhas.map(l => `<tr>${cols.map(k => `<td class="${/valor|pago$|boleto|desconto/.test(k) ? 'num' : 'small'}">${fmt(k, l[k])}</td>`).join('')}</tr>`).join('')}</table></div>` : ''}`);
@@ -1422,7 +1434,7 @@ window.abrirRelatorio = () => {
       <option value="cruz">🔗 Cruzamentos RH / folha / crediário (todos os casos)</option>
       <option value="conf">✅ Conferência dos números do painel</option>
       <option value="func">👥 Funcionários · pago pela folha × pago por fora (mês a mês)</option>
-      <option value="desc">🏷 Descontos não aproveitados</option>
+      <option value="desc">🏷 Descontos estimados</option>
       <option value="painel">📊 Painel (visão geral, como está na tela)</option>
       <option value="regra">Por regra (uma regra)</option><option value="todas">Todas as regras — resumo + detalhe de cada regra</option>
       <option value="resumo">Resumo executivo (só totais)</option><option value="lista">Lista filtrada da aba Ocorrências (com os filtros e a busca atuais)</option></select>
@@ -1444,7 +1456,7 @@ window.gerarRelatorio = () => {
   if (tipo === 'cruz') { fechar(); CZ.tipo = ''; CZ.q = ''; return relatorioCruzamentos(); }
   if (tipo === 'conf') { fechar(); return relatorioConferencia(); }
   if (tipo === 'func') { fechar(); FN.q = ''; FN.so = ''; return relatorioFuncionarios(); }
-  if (tipo === 'desc') { fechar(); ABA = 'descnaoaprov'; render(); return imprimirTela('Descontos não aproveitados'); }
+  if (tipo === 'desc') { fechar(); ABA = 'descnaoaprov'; render(); return imprimirTela('Descontos estimados'); }
   if (tipo === 'painel') { fechar(); ABA = 'painel'; render(); return imprimirTela('Painel da Auditoria Financeira'); }
   const opt = {limite: Number($('rLim').value) || 0, ord: $('rOrd').value, titulos: $('rTit').checked, soResumo: tipo === 'resumo', mostrarRegra: false};
   let ocs = tipo === 'lista' ? filtradas() : R.ocorrencias;
@@ -1464,7 +1476,7 @@ window.relatorioLista = () => {
     (filtros ? `<div class="desc">Filtros: ${esc(filtros)}</div>` : '') + relatorioPorRegras(ocs, {limite: 0, ord: F.ord === 'impacto' ? 'impacto' : 'sev', titulos: false}));
 };
 window.relatorioOcorrencia = n => {
-  const o = R.ocorrencias[n], a = ANAL[o.id] || {}, idx = [...new Set(o.titulos)], tt = totTitulos(idx);
+  const o = ocorrenciaPorIndice(n), a = ANAL[o.id] || {}, idx = [...new Set(o.titulos)], tt = totTitulos(idx);
   imprimirHTML(`Ocorrência ${o.regra} · ${o.nome}`, `<h2>${esc(o.fornecedor)}</h2><div class="desc">${esc(A.REGRAS[o.regra].desc)}</div>
     <div class="k"><div><b>${gChip(o.sev)}</b><span>gravidade</span></div><div><b>${brl(o.impacto)}</b><span>impacto</span></div><div><b>${SIT[o.sit]}</b><span>situação</span></div><div><b>${n0(idx.length)}</b><span>títulos</span></div></div>
     <p><b>Achado:</b> ${esc(o.detalhe)}</p>
@@ -1672,7 +1684,7 @@ async function exportar() {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(cf.linhas.map(l => ({Situação: l.ok ? (l.info ? 'informativo' : 'fecha') : 'NÃO FECHA', Conferência: l.nome, 'Valor do painel': l.a, Recalculado: l.b,
     Explicação: String(l.explica).replace(/<[^>]+>/g, '')}))), 'Conferência');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...DSC.lista.flatMap(c => parcelasDesc(c).map(x => ({Fornecedor: c.pessoa, NF: x.nf, Compra: x.compra, Parcela: x.parcela, Vencimento: x.vencimento, 'Pago em': x.pago_em, Quando: x.quando,
-    Boleto: Number(x.boleto), Pago: Number(x.pago), 'Desconto não aproveitado': Number(x.desconto_esperado)}))), {Fornecedor: 'TOTAL', 'Desconto não aproveitado': DSC.valor}]), 'Descontos não aproveitados');
+    Boleto: Number(x.boleto), Pago: Number(x.pago), 'Desconto não aproveitado': Number(x.desconto_esperado)}))), {Fornecedor: 'TOTAL', 'Desconto não aproveitado': DSC.valor}]), 'Descontos estimados');
   if (DSC.atraso.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...DSC.atraso.map(x => ({Fornecedor: x.fornecedor, NF: x.nf, Compra: x.compra, Parcela: x.parcela, Vencimento: x.vencimento, 'Pago em': x.pago_em,
     Boleto: Number(x.boleto), Pago: Number(x.pago), Acréscimo: r2(Math.max(0, Number(x.pago || 0) - Number(x.boleto || 0))), 'Desconto perdido por atraso': Number(x.desconto_esperado)})),
     {Fornecedor: 'TOTAL', Acréscimo: DSC.atrasoAcrescimo, 'Desconto perdido por atraso': DSC.atrasoValor}]), 'Desconto perdido atraso');
@@ -1695,6 +1707,6 @@ window.excelBusca = async () => {
   if (s.data && s.data.session) entrou(); else mostrarLogin();
 })();
 </script>
-<script src="extras.js?v=20261216-3"></script>
+<script src="extras.js?v=20261221-3"></script>
 </body>
 </html>
