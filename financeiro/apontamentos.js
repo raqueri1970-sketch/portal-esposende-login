@@ -32,7 +32,7 @@
       criterio: 'Título lançado não se exclui sem motivo e aprovação — muito menos em nome de funcionário.',
       risco: 'Pagamento a pessoa ligada à empresa sem trilha de auditoria.',
       recomendacao: 'Pedir o log de exclusão ao Sallamos e conferir no extrato.', responsavel: 'Financeiro + Controladoria'},
-    CRED_RESCISAO_NAO_DESCONTADA: {titulo: 'Crediário de funcionário não descontado na rescisão', sev: 'alta', certeza: 'comprovado', base: 'Crediário × Desligados × Folha',
+    CRED_RESCISAO_NAO_DESCONTADA: {titulo: 'Saldo de crediário a conferir na rescisão', sev: 'alta', certeza: 'comprovado', base: 'Crediário × Desligados × Folha',
       criterio: 'No desligamento, todo o saldo do crediário (parcelas do mês da saída em diante) é descontado na rescisão. As baixas mensais seguintes são automáticas no vencimento e NÃO provam cobrança.',
       risco: 'Perda do valor das compras: o sistema baixa as parcelas sozinho nos meses seguintes e a dívida some sem ter sido paga.',
       recomendacao: 'Conferir o TRCT de cada caso. Se não descontou, cobrar o ex-funcionário (acordo/boleto) e incluir no checklist do DP "saldo do crediário" antes de fechar a rescisão. Respeitar o limite de compensação na rescisão (CLT art. 477 §5º: até uma remuneração); o excedente se cobra à parte.',
@@ -59,9 +59,9 @@
       risco: 'Dinheiro perdido: pagou o valor cheio tendo direito ao desconto — custo direto no resultado.',
       recomendacao: 'Pedir ao fornecedor o crédito do desconto não aplicado nas próximas faturas; configurar a remessa ao banco para pagar pelo valor com desconto; conferir quem gera os boletos sem desconto.',
       responsavel: 'Financeiro / Tesouraria', desconto: true},
-    SAL_NF_PAGA_EM_DUPLICIDADE: {titulo: 'Mesma NF lançada e paga mais de uma vez', sev: 'alta', certeza: 'comprovado', base: 'Sallamos (API nova) · nº da NF',
-      criterio: 'Cada nota fiscal gera uma única obrigação de pagamento.', risco: 'Perda financeira direta igual ao valor pago a mais.',
-      recomendacao: 'Cobrar a devolução ou abater no próximo pagamento; cancelar o lançamento repetido e travar NF repetida no Sallamos.', responsavel: 'Financeiro', lado: true},
+    SAL_NF_PAGA_EM_DUPLICIDADE: {titulo: 'Mesma NF em compras pagas · conferir documentos', sev: 'alta', certeza: 'comprovado', base: 'Sallamos (API nova) · nº da NF',
+      criterio: 'Comparar emitente, série, chave de acesso, valor e parcelas das compras com a mesma NF.', risco: 'Pode haver títulos distintos ou lançamento em duplicidade.',
+      recomendacao: 'Confrontar XML, parcelas, comprovantes e eventuais estornos antes de decidir.', responsavel: 'Financeiro', lado: true},
     SAL_NF_PAGA_A_MAIS: {titulo: 'NF paga a mais (pagamentos acima do total da nota)', sev: 'alta', certeza: 'indicio', base: 'Sallamos (API nova) · NF × parcelas × extrato',
       criterio: 'A soma dos pagamentos de uma NF não passa do total dela. Parcela renegociada substitui a original, não é parcela extra; juros e multa ficam fora da conta.',
       risco: 'Perda financeira direta: uma parcela a mais foi paga ao fornecedor.',
@@ -124,7 +124,7 @@
 
   // Grupos de achados a partir das regras do motor. A ordem aqui não importa: o resultado é ordenado por gravidade, certeza e valor.
   const GRUPOS = [
-    {k: 'R29P', titulo: 'Títulos PAGOS excluídos do Sallamo', sev: 'alta', certeza: 'comprovado',
+    {k: 'R29P', titulo: 'Títulos pagos ausentes na consulta atual', sev: 'alta', certeza: 'indicio',
       filtro: o => o.regra === 'R29' && Number((o.removido || {}).valor_pago) > 0,
       criterio: 'Título pago é registro definitivo: não se exclui. Erro se corrige por estorno documentado, mantendo a trilha de auditoria (quem, quando, por quê).',
       risco: 'O pagamento sai da trilha de auditoria. Pode esconder pagamento em duplicidade, desvio ou troca do favorecido — e some dos relatórios gerenciais.',
@@ -136,7 +136,7 @@
       risco: 'Dívida apagada sem rastro ou valor redirecionado para outro favorecido (o mesmo valor reaparece em outro fornecedor).',
       recomendacao: 'Conferir o motivo de cada exclusão com quem lançou; quando o valor reapareceu em outro fornecedor, exigir a NF do novo favorecido.',
       responsavel: 'Financeiro'},
-    {k: 'R26', titulo: 'Pagamento em duplicidade comprovado pelo extrato', sev: 'alta', certeza: 'comprovado', regras: ['R26'],
+    {k: 'R26', titulo: 'Pagamentos em linhas distintas do extrato a conferir', sev: 'alta', certeza: 'comprovado', regras: ['R26'],
       criterio: 'Cada parcela é paga uma única vez.',
       risco: 'Perda financeira direta igual ao valor pago a mais.',
       recomendacao: 'Cobrar a devolução do fornecedor ou abater no próximo pagamento; apurar a falha (baixa manual, boleto pago duas vezes).',
@@ -147,7 +147,7 @@
       risco: 'Perda financeira se confirmado. A base atual não traz a linha do extrato de cada baixa — por isso é indício, não prova.',
       recomendacao: 'Conferir os dois pagamentos no extrato bancário. Duas saídas diferentes = duplicidade confirmada (marcar Irregular e cobrar). Uma saída só = justificar.',
       responsavel: 'Controladoria'},
-    {k: 'R03', titulo: 'Pagamentos acima do valor da parcela', sev: 'alta', certeza: 'comprovado', regras: ['R03'],
+    {k: 'R03', titulo: 'Acréscimos a conciliar', sev: 'media', certeza: 'indicio', regras: ['R03'],
       criterio: 'O valor pago deve ser igual ao da parcela, salvo juros/multa documentados.',
       risco: 'Pagamento indevido ou juros/multa evitáveis.',
       recomendacao: 'Separar o que é juros/multa por atraso (cobrar a causa do atraso) do que é diferença sem explicação (pedir devolução).',
@@ -160,7 +160,7 @@
     {k: 'R24', titulo: 'Títulos a pagar repetidos (ainda dá para evitar)', sev: 'media', certeza: 'indicio', regras: ['R24'],
       criterio: 'Uma mesma dívida não pode estar lançada duas vezes em aberto.',
       risco: 'Pagar duas vezes no vencimento.',
-      recomendacao: 'Segurar o pagamento e cancelar o lançamento repetido antes do vencimento; quando o outro já foi pago, não pagar este.',
+      recomendacao: 'Conferir o XML, o contrato e a parcela. Só bloquear se a mesma obrigação for confirmada.',
       responsavel: 'Financeiro'},
     {k: 'R2728', titulo: 'Pagamentos sem conciliação bancária / baixa manual', sev: 'media', certeza: 'comprovado', regras: ['R27', 'R28'],
       criterio: 'Toda baixa deve estar ligada à linha do extrato (conciliação) e vir preferencialmente do retorno do banco.',
@@ -248,13 +248,7 @@
           (ab.length !== lista.length ? ` — ${ab.length} ainda sem análise` : '') + (irr.length ? ` — ${irr.length} confirmado(s) irregular(es)` : '') + '.'});
     }
     // Juros e multa pagos por atraso (fato, vem dos indicadores)
-    if (I.juros > 0) out.push({k: 'JUROS', titulo: 'Juros e multas pagos por atraso', sev: 'media', certeza: 'comprovado', n: 1, valor: r2(I.juros), abertos: 1, valorAberto: r2(I.juros),
-      irregulares: 0, valorIrregular: 0, ocorrencias: [], exemplos: [],
-      condicao: `${brl(I.juros)} pagos acima das parcelas em pagamentos feitos após o vencimento; ${String(I.pctPagoAtraso || 0).replace('.', ',')}% dos pagamentos saem atrasados (${I.prazoMedioAtraso || 0} dias em média).`,
-      criterio: 'Pagar até o vencimento; atraso só com motivo (falta de caixa planejada, divergência com fornecedor).',
-      risco: 'Custo financeiro evitável que vai direto para o resultado.',
-      recomendacao: 'Agenda de pagamentos com antecedência; relatório semanal de vencimentos; cobrar o motivo de cada atraso relevante.',
-      responsavel: 'Financeiro / Tesouraria'});
+    // Acréscimos já são tratados em R03. Sem campo explícito não há prova de juros.
     // Cruzamentos com RH / crediário (do banco)
     // Códigos que o motor já aponta por regra (para descontar a sobreposição entre a base antiga e a nova)
     const codRegra = {};
@@ -276,7 +270,7 @@
       const ja = g.sobre ? codRegra[g.sobre] || new Set() : null;
       const sobrepostos = ja ? lista.filter(c => [...codigosDe(c)].some(k => ja.has(k))) : [];
       const vSobre = r2(sobrepostos.reduce((s, c) => s + Number(c.valor || 0), 0)), v = r2(vBruto - vSobre);
-      out.push({k: 'X-' + tipo, cruzamento: tipo, titulo: g.titulo, sev: g.sev, certeza: g.certeza, base: g.base, criterio: g.criterio, risco: g.risco, recomendacao: g.recomendacao, responsavel: g.responsavel,
+      out.push({k: 'X-' + tipo, cruzamento: tipo, titulo: g.titulo, sev: g.sev, certeza: lista.every(c=>c.certeza==="comprovado") ? g.certeza : "indicio", base: g.base, criterio: g.criterio, risco: g.risco, recomendacao: g.recomendacao, responsavel: g.responsavel,
         desconto: !!g.desconto, funcionario: !!g.funcionario || TIPOS_FUNC.includes(tipo),
         n: lista.length, valor: v, valorBruto: vBruto, valorSobreposto: vSobre, nSobrepostos: sobrepostos.length, sobre: g.sobre || '',
         abertos: lista.length, valorAberto: v, irregulares: 0, valorIrregular: 0, ocorrencias: [],
@@ -284,9 +278,9 @@
         condicao: `${lista.length} caso(s) somando ${brl(vBruto)} (${g.base}).` + (sobrepostos.length ? ` ${sobrepostos.length} caso(s) (${brl(vSobre)}) já estão em outro apontamento (regra ${g.sobre}) e não são somados de novo no total.` : '')});
     }
     // Qualidade da base
-    const Q = qualidade(T), qRuins = Q.filter(q => q.n);
+    const Q = qualidade(T), qRuins = Q.filter(q => q.n && q.k!=='PAGOSEMDATA');
     if (qRuins.length) out.push({k: 'QUAL', titulo: 'Lançamentos incompletos no Sallamo (qualidade da base)', sev: qRuins.some(q => ['PAGOSEMDATA', 'PAGOZERO', 'SEMFORN'].includes(q.k)) ? 'media' : 'baixa',
-      certeza: 'comprovado', n: qRuins.reduce((s, q) => s + q.n, 0), valor: r2(qRuins.reduce((s, q) => s + q.valor, 0)), abertos: qRuins.reduce((s, q) => s + q.n, 0), valorAberto: 0,
+      certeza: 'comprovado', n: qRuins.reduce((s, q) => s + q.n, 0), valor: 0, abertos: qRuins.reduce((s, q) => s + q.n, 0), valorAberto: 0,
       irregulares: 0, valorIrregular: 0, ocorrencias: [], exemplos: [], qualidade: qRuins,
       condicao: qRuins.map(q => `${q.nome}: ${q.n} (${String(q.pct).replace('.', ',')}%)`).join(' · ') + '.',
       criterio: 'Todo título com fornecedor, conta contábil, centro de custo, competência e vencimento; todo pagamento com data e valor.',
@@ -301,15 +295,15 @@
     const graveProvado = out.filter(a => a.sev === 'alta' && a.certeza === 'comprovado' && a.abertos > 0);
     const pendentes = out.filter(a => a.sev !== 'baixa' && a.certeza !== 'controle' && a.abertos > 0);
     const irregular = out.reduce((s, a) => s + a.valorIrregular, 0);
-    const nivel = graveProvado.length || irregular > 0 ? 'Insatisfatório' : pendentes.length ? 'Satisfatório com ressalvas' : 'Satisfatório';
+    const nivel = irregular > 0 ? 'Insatisfatório' : pendentes.length ? 'Satisfatório com ressalvas' : 'Satisfatório';
     const texto = nivel === 'Insatisfatório'
       ? `Foram encontradas falhas graves comprovadas no próprio dado (${graveProvado.map(a => a.cod).join(', ') || 'irregularidades confirmadas'}). ` +
-        `O controle do contas a pagar NÃO garante, hoje, que cada pagamento seja único, documentado e rastreável. As recomendações de prazo "5 dias úteis" devem ser tratadas primeiro.`
+        `Confira a documentação de cada caso antes de atribuir causa ou prejuízo. As recomendações de prazo "5 dias úteis" devem ser tratadas primeiro.`
       : nivel === 'Satisfatório com ressalvas'
-        ? `Não há falha grave comprovada em aberto, mas existem ${pendentes.length} grupo(s) de indícios e falhas de controle que precisam de verificação documental.`
+        ? `Existem ${pendentes.length} grupo(s) de ocorrências que precisam de verificação documental.`
         : 'Os cruzamentos não encontraram falhas relevantes em aberto no período.';
     const limitacoes = [];
-    if (!R.baseNova) limitacoes.push('NF e nº da parcela vêm da rota nova do Sallamos, mas a baixa ainda não traz o ID do pagamento nem a linha do extrato: duplicidade é tratada como indício até a conferência no extrato. Com a API nova (Gestão de API) a prova passa a ser automática (R26–R28).');
+    if (!R.baseNova) limitacoes.push('NF e nº da parcela vêm da rota nova do Sallamos, mas a baixa ainda não traz o ID do pagamento nem a linha do extrato: duplicidade é tratada como indício até a conferência no extrato. Confira o extrato e eventuais devoluções.');
     limitacoes.push('O Sallamo não guarda histórico de exclusões/alterações: títulos removidos só são vistos a partir das consultas guardadas' + (opt.desde ? ` (desde ${opt.desde})` : '') + '. Quem excluiu depende do log do Sallamos.');
     if (!opt.cruzamentos) limitacoes.push('Os cruzamentos com RH/folha e crediário de funcionários não foram carregados nesta análise.');
     else limitacoes.push('Desconto do crediário na rescisão lido do evento "Compra Loja" na folha do mês da saída (o TRCT em si não está carregado no Portal). Funcionário × fornecedor é casado pelo nome completo e só quando o nome pertence a um único CPF (homônimos ficam de fora).');
@@ -321,6 +315,57 @@
 
   function brl(v) { return Number(v || 0).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'}); }
 
-  const api = {gerar, qualidade, GRUPOS, CERTEZA, CRUZ, TIPOS_FUNC, semRepetidos, codigosDe};
+
+  function conferirCruzamentos(lista,R) {
+    const porCodigo=new Map();
+    for(const t of R.titulos) {
+      const k=String(t.codigo);
+      if(!porCodigo.has(k)) porCodigo.set(k,[]);
+      porCodigo.get(k).push(t);
+    }
+    const jaPago=new Set(R.ocorrencias.filter(o=>o.regra==='R03').flatMap(o=>o.titulos.map(i=>String(R.titulos[i].codigo))));
+    const ocRem=new Set(R.ocorrencias.filter(o=>o.regra==='R29').map(o=>String(o.removido.codigo)));
+    const ativos=[], controles=[];
+    const verificar=c=>{
+      const e=c.evidencia||{}, itens=Array.isArray(e)?e:[], tit=porCodigo.get(String(e.compra))||[];
+      switch(c.tipo){
+        case 'SAL_NF_PAGA_EM_DUPLICIDADE': {
+          const cods=[...codigosDe(c)];
+          if(cods.length<2 || !cods.every(k=>porCodigo.has(k))) return false;
+          const ts=cods.flatMap(k=>porCodigo.get(k)), x=ts[0];
+          return !!x.cnpj && /^[1-9]\d*$/.test(x.documento) && !!x.competencia &&
+            ts.every(t=>t.cnpj===x.cnpj && t.documento===x.documento && t.competencia===x.competencia &&
+              t.cc===x.cc && t.status==='Pago' && t.valorPago>0 && t.pagamento && !t.vinculoAmbiguo) &&
+            itens.every(i=>Number(i.pago)>0 && Math.abs(i.pago-i.valor_titulo)<=0.01) &&
+            new Set(itens.map(i=>Number(i.valor_titulo))).size===1;
+        }
+        case 'SAL_TITULO_EXCLUIDO_PAGO': return !!e.extrato_data && !porCodigo.has(String(e.codigo)) && !ocRem.has(String(e.codigo));
+        case 'SAL_PARCELA_2_PAGAMENTOS': case 'SAL_BAIXA_REPETIDA':
+          return Number(e.devolucoes_do_banco)===0 && Number(e.saidas_com_nome)>=2 &&
+            Number(e.outros_titulos_mesmo_fornecedor)===0 && Number(e.soma_valor)>Number(e.valor_parcela)+0.01 &&
+            tit.some(t=>t.status==='Pago' && t.nBaixas>=2 && t.somaBaixas>t.valorParcela+0.01 && t.vencimento===e.vencimento);
+        case 'SAL_PARCELAS_ALEM_NEGOCIADO': case 'SAL_TITULO_PAGO_A_MAIOR': {
+          const maior=c.tipo==='SAL_TITULO_PAGO_A_MAIOR';
+          if(!(Number(e.valor_titulo)>0) || !tit.length || tit.length!==Number(e.parcelas) || tit.some(t=>t.vinculoAmbiguo||/estorn|cancel|renegoc|previsto/i.test(t.status))) return false;
+          if(maior && jaPago.has(String(e.compra))) return false;
+          if(!maior && !(Number(e.parcelas)>Number(e.negociadas))) return false;
+          if(maior && tit.some(t=>t.somaBaixas==null || t.status!=='Pago' || t.pagamento>t.vencimento || t.juros || t.multa)) return false;
+          const total=r2(tit.reduce((s,t)=>s+(maior?t.somaBaixas:t.valorParcela),0));
+          return total>Number(e.valor_titulo)+0.01 && Math.abs(total-Number(maior?e.pago:e.soma_parcelas))<=0.01;
+        }
+        case 'CRED_RESCISAO_NAO_DESCONTADA': return e.readmitido===false && e.descontado_total!=null && e.devido-e.descontado_total>0.01;
+        case 'SAL_PIX_PARA_TERCEIRO': return itens.some(i=>i.fornecedor_titulo && i.cnpj && i.data && Number(i.valor)>0 && porCodigo.get(String(i.compra))?.some(t=>t.pagamento===i.data&&t.status==='Pago'));
+        case 'SAL_CONTA_DE_FUNCIONARIO': return itens.some(i=>i.fornecedor_doc && i.titular && i.fornecedor && i.titular!==i.fornecedor && (i.pix || i.conta));
+        case 'PAGO_APOS_DESLIGAMENTO': return !!c.saida && itens.some(i=>i.pago_em>c.saida && Number(i.valor)>0 && !/rescis|f[eé]rias|indeniza|acerto|reembolso/i.test(i.conta) && porCodigo.get(String(i.codigo))?.some(t=>t.status==='Pago' && t.pagamento===i.pago_em));
+        default: return false;
+      }
+    };
+    for(const c of lista||[]) {
+      if(verificar(c)) ativos.push({...c,certeza:'indicio',detalhe:c.tipo==='SAL_NF_PAGA_EM_DUPLICIDADE'? 'NF '+porCodigo.get(String(c.evidencia[0].compra))[0].documento+' em compras pagas com mesmo CNPJ, centro, competência e valor. Confira a série, o XML e o extrato.':c.detalhe});
+      else controles.push(c);
+    }
+    return {ativos,controles};
+  }
+  const api = {conferirCruzamentos, gerar, qualidade, GRUPOS, CERTEZA, CRUZ, TIPOS_FUNC, semRepetidos, codigosDe};
   if (typeof module === 'object' && module.exports) module.exports = api; else raiz.FinApont = api;
 })(typeof self !== 'undefined' ? self : this);
