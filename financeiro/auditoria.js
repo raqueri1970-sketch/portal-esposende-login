@@ -123,7 +123,7 @@
   const REGRAS = {
     R01: {nome: 'Pagamento em duplicidade', sev: 'alta', desc: 'Mesmo fornecedor, mesmo valor, mesmo vencimento e mesmo centro de custo em títulos (códigos) diferentes, os dois PAGOS. Clássico de nota lançada duas vezes. Alta = mesma competência fora de mercadoria. Compra de mercadoria (compras a prazo/à vista) fica em baixa: dois pedidos iguais da mesma grade são comuns — só o nº da NF ou o comprovante confirma.'},
     R02: {nome: 'Itens iguais no mesmo título', sev: 'media', desc: 'Linhas idênticas (valor, vencimento, conta e centro de custo) dentro do mesmo código. A API do Sallamo manda uma linha por item da nota, sem nº do item: pode ser a nota com itens iguais (uma maquininha, um funcionário, uma loja por linha) ou um item lançado 2×. NÃO é prova de pagamento em dobro — confira a nota. Média = poucas linhas de valor alto.'},
-    R03: {nome: 'Pago a maior', sev: 'alta', desc: 'Valor pago maior que o valor da parcela. Se pago em atraso, a diferença é juros/multa (custo evitável); se em dia, é pagamento indevido.'},
+    R03: {nome: 'Pago a maior', sev: 'alta', desc: 'Valor pago maior que o valor da parcela. Verificar encargos informados, ajustes e documentação.'},
     R04: {nome: 'Status incoerente', sev: 'media', desc: 'Situação do título não bate com os valores: cancelado com pagamento, vencido/renegociado já pago por inteiro, "A vencer" já vencido, pago sem data. (Pago a menor fica na R20.)'},
     R05: {nome: 'Pagamento antecipado', sev: 'media', desc: 'Pago muito antes do vencimento ou antes da própria competência, fora de conta de adiantamento. Antecipar sem desconto é perda financeira e pode indicar favorecimento.'},
     R06: {nome: 'Pagamento em fim de semana/feriado', sev: 'media', desc: 'Baixa registrada em sábado, domingo ou feriado nacional — fora do expediente bancário normal.'},
@@ -144,7 +144,7 @@
     R22: {nome: 'Duplicata com observação/abatimento', sev: 'media', desc: 'Pagamento com observação, desconto, abatimento, juros ou multa informados no Sallamo. Ler a observação e conferir o documento que justifica a diferença. (Depende da API enviar esses campos.)'},
     R23: {nome: 'Possível duplicidade (Agente)', sev: 'alta', desc: 'Agente de Duplicidade: o mesmo valor exato PAGO mais de uma vez para o mesmo fornecedor/pessoa — em títulos diferentes da MESMA loja repetindo o documento (mesmo vencimento, ou mesma competência na mesma conta, em até 7 dias; na folha, a mesma competência) ou a MESMA parcela (mesmo título + mesmo vencimento) baixada de novo. Parcelas diferentes do mesmo título, itens da mesma baixa, cobrança por loja e pagamento semanal igual NÃO contam. Parcela com vencimento repetido no cadastro (falta uma parcela na série do título e o pagamento "repetido" cai nela — ex.: Dilly NF 428204) também NÃO conta. Só vira ocorrência com confiança ≥ 45. Só entram pagamentos: renegociado, cancelado e em aberto não são duplicidade. Cada caso tem nota de confiança 0–100 e os eventos lado a lado. Impacto = o que pode ter saído a mais.'},
     R24: {nome: 'Título a pagar repetido (prevenção)', sev: 'media', desc: 'Ainda NÃO é duplicidade: título em aberto (a vencer/previsto/vencido) que repete outro do mesmo fornecedor e mesmo valor — o mesmo título, o mesmo vencimento ou a mesma competência no mesmo centro. Alta = o outro já foi pago (pagar este é pagar 2×); média = os dois em aberto (cancele um). Renegociado e cancelado não entram.'},
-    R26: {nome: 'Duplicidade comprovada pelo extrato', sev: 'alta', desc: 'A MESMA parcela (mesmo título + nº da parcela), ou a mesma NF + parcela do mesmo fornecedor em títulos diferentes, foi paga em DUAS OU MAIS linhas diferentes do extrato bancário e o total pago passa o valor da parcela. É a prova sem foto: dois débitos diferentes no banco para a mesma dívida. Depende da API nova do Sallamo (nº da parcela, ID do pagamento e linha do extrato).'},
+    R26: {nome: 'Excesso em baixas distintas do extrato', sev: 'alta', desc: 'A MESMA parcela (mesmo título + nº da parcela), ou a mesma NF + parcela do mesmo fornecedor em títulos diferentes, foi paga em DUAS OU MAIS linhas diferentes do extrato bancário e o total pago passa o valor da parcela. É a prova sem foto: dois débitos diferentes no banco para a mesma dívida. Depende da API nova do Sallamo (nº da parcela, ID do pagamento e linha do extrato).'},
     R27: {nome: 'Pagamento sem extrato', sev: 'media', desc: 'Pagamento baixado no Sallamo há 5 dias ou mais sem linha do extrato ligada (não conciliado). O dinheiro pode não ter saído, ter saído por outra conta ou a baixa ser só no papel. Alta = baixa manual (não veio do retorno do banco). Depende da API nova do Sallamo.'},
     R28: {nome: 'Baixa manual de valor alto', sev: 'media', desc: 'Pagamento de valor alto baixado à mão no Sallamo, sem o arquivo de retorno do banco (CNAB) nem a conciliação do extrato. Conferir quem baixou e o comprovante. Depende da API nova do Sallamo (origem da baixa).'},
     R29: {nome: 'Título sumiu do Sallamo', sev: 'alta', desc: 'Título que aparecia numa consulta anterior ao Sallamo e não aparece mais numa consulta posterior que cobre o mesmo vencimento — foi excluído ou trocado de código. Alta = estava PAGO (o pagamento some da auditoria) ou reaparece com o mesmo valor em OUTRO fornecedor. Previsão (Previsto) sem pagamento trocada por título real não entra. Achado pela comparação das cópias guardadas a cada consulta (fin_sallamo_cache); o Sallamo apaga título excluído e não guarda o histórico.'},
@@ -198,11 +198,13 @@
     const fila = new Map();
     for (const p of parcelas || []) { const k = ch(p[0], p[1], p[2], p[3]); if (!fila.has(k)) fila.set(k, []); fila.get(k).push(p); }
     let casados = 0;
+    const ambiguos = new Set([...fila].filter(([,v])=>new Set(v.map(p=>JSON.stringify([p[4],p[5]]))).size>1).map(([k])=>k));
     const saida = (dados || []).map(x => {
+      if(ambiguos.has(ch(x.codigo,x.vencimento,x.valorParcela,x.valorPago))) return {...x,vinculoAmbiguo:true};
       const f = fila.get(ch(x.codigo, x.vencimento, x.valorParcela, x.valorPago));
       if (!f || !f.length) return x;
       const p = f.shift(); casados++;
-      return Object.assign({}, x, {docFiscal: x.docFiscal || p[4] || '', numParcela: x.numParcela || p[5] || ''});
+      return Object.assign({}, x, {cnpjAud:p[10],somaBaixas:p[9],nBaixas:p[7],docFiscal: x.docFiscal || p[4] || '', numParcela: x.numParcela || p[5] || ''});
     });
     return {dados: saida, casados, total: saida.length};
   }
@@ -214,7 +216,7 @@
       vistos[cod] = (vistos[cod] || 0) + 1;
       const fornecedorBruto = String(x.fornecedor ?? '');
       return {
-        i, id: `${cod}#${vistos[cod]}`, codigo: cod,
+        i, cnpj:x.cnpjAud||'', somaBaixas:x.somaBaixas==null?null:r2(x.somaBaixas), nBaixas:Number(x.nBaixas)||0, vinculoAmbiguo: !!x.vinculoAmbiguo, id: `${cod}#${vistos[cod]}`, codigo: cod,
         status: String(x.status || '').trim(),
         fornecedor: limpaNome(fornecedorBruto) || '(SEM FORNECEDOR)', fornecedorBruto,
         valorParcela: r2(x.valorParcela), valorPago: r2(x.valorPago), saldo: r2(x.saldo),
@@ -281,7 +283,7 @@
       const juros = atraso > 0;
       add('R03', t.id, {sev: juros && pct < 0.1 ? 'media' : 'alta', fornecedor: t.fornecedor, conta: t.conta, cc: t.cc, impacto: dif, titulos: [t.i],
         detalhe: `Cód. ${t.codigo}: parcela ${brl(t.valorParcela)}, pago ${brl(t.valorPago)} (+${brl(dif)} · ${(pct * 100).toFixed(1)}%)` +
-          (juros ? ` · pago ${atraso} dia(s) após o vencimento → juros/multa` : ' · pago em dia → pagamento indevido')});
+          (juros ? ` · pago ${atraso} dia(s) após o vencimento · verificar origem do acréscimo` : ' · verificar origem da diferença')});
     }
 
     // R04 — status incoerente
@@ -575,8 +577,8 @@
         add('R24', chave, {sev: pagosS.length ? 'alta' : 'media', fornecedor: a.fornecedor, conta: unicos(S.map(t => t.conta)).join(' / '), cc: unicos(S.map(t => t.cc)).join(' / '),
           impacto: evitavel, titulos: S.map(t => t.i), prev: {valor, pagos: pagosS.length, abertos: abertosS.length, evitavel},
           detalhe: pagosS.length
-            ? `Cód. ${abertosS.map(t => `${t.codigo} (${t.status}, venc. ${dBRa(t.vencimento)})`).join(', ')} de ${brl(valor)} repete o já PAGO cód. ${pagosS.map(t => `${t.codigo} em ${dBRa(t.pagamento)}`).join(', ')} — não pague de novo`
-            : `${brl(valor)} lançado ${abertosS.length}× em aberto: cód. ${abertosS.map(t => `${t.codigo} (${t.status}, venc. ${dBRa(t.vencimento)})`).join(', ')} — cancele o repetido antes de pagar`});
+            ? `Cód. ${abertosS.map(t => `${t.codigo} (${t.status}, venc. ${dBRa(t.vencimento)})`).join(', ')} de ${brl(valor)} repete o já PAGO cód. ${pagosS.map(t => `${t.codigo} em ${dBRa(t.pagamento)}`).join(', ')} — confira se é a mesma obrigação`
+            : `${brl(valor)} lançado ${abertosS.length}× em aberto: cód. ${abertosS.map(t => `${t.codigo} (${t.status}, venc. ${dBRa(t.vencimento)})`).join(', ')} — confira os documentos antes de pagar`});
       }
     }
 
@@ -982,7 +984,7 @@
             const vr = vencimentoRepetido(g.map(t => t.vencimento), p[0].vencimento, [...porData.keys()]);
             const exc = r2(Math.min(soma - parcela, p[0].valorPago * (porData.size - 1)));
             if (vr && vr.forte) vencRepetido.push(caso(p, 'vencrep', porData.size, {excesso: 0, aConferir: exc, vaga: vr.vaga, pagoNaVaga: vr.pagoNaVaga}));
-            else mesmaParcela.push(caso(p, 'parcela', porData.size, {excesso: exc, vaga: vr ? vr.vaga : null}));
+            else if (p.every(t=>t.parcela && t.parcela===p[0].parcela && !t.vinculoAmbiguo && t.status==='Pago') && new Set(p.map(t=>t.extrato).filter(Boolean)).size>=2) mesmaParcela.push(caso(p, 'parcela', porData.size, {excesso: exc, vaga: vr ? vr.vaga : null}));
           }
           continue;   // senão: pagamento parcial (soma não passa da parcela)
         }
@@ -998,7 +1000,7 @@
       if (nCod >= cfg.dupRecorrente && RX_RECORRENTE.test(g[0].conta)) continue;   // cobrança por loja/recorrente
       const mesmaComp = unicos(g.map(t => t.competencia)).length === 1;
       if (RX_COMPRA.test(g[0].conta)) mercadoria.push(caso(g, 'mercadoria', nCod, {mesmaComp}));
-      else titulosDiferentes.push(caso(g, 'titulos', nCod, {mesmaComp}));
+      else if (mesmoDocumento(g)) titulosDiferentes.push(caso(g, 'titulos', nCod, {mesmaComp}));
     }
     const ord = a => a.sort((x, y) => y.excesso - x.excesso || y.valor - x.valor);
     return {mesmaParcela: ord(mesmaParcela), titulosDiferentes: ord(titulosDiferentes), mercadoria: ord(mercadoria), itensIguais: itensIguais.sort((x, y) => y.aConferir - x.aConferir),
@@ -1160,7 +1162,82 @@
     return T.filter(t => termos.every(x => casaTitulo(t, x)));
   }
 
-  const api = {ehPago, emAberto, analisar, normalizar, vincularParcelas, benfordDe, primeiroDigito, avaliarDuplicidade, vencimentoRepetido, lerCNAB240, lerTextoBanco, cruzarArquivoBanco, duplicidadeExata, REGRAS, REGRAS_DUP, PADRAO, PESO, brl, dBR, dBRa, chaveNome, parecePessoa,
+
+  // Uma coincidência estatística continua consultável, mas não alimenta o parecer.
+  function mesmoDocumento(g,prev=false) {
+    if (g.length < 2) return false;
+    const x = g[0], doc = String(x.documento || '').trim();
+    if (!/^[0-9]+$/.test(doc) || /^0+$/.test(doc) || !/^\d+(\/\d+)?$/.test(x.parcela || '')) return false;
+    return g.every(t => t.fornecedor === x.fornecedor && t.fornecedor !== '(SEM FORNECEDOR)' &&
+      t.documento === doc && t.parcela === x.parcela && t.cc === x.cc && t.conta === x.conta &&
+      t.competencia && t.competencia === x.competencia && t.vencimento && (t.vencimento === x.vencimento || prev) && x.cnpj && x.cnpj===t.cnpj &&
+      !RX_NAO_DIVIDA.test(t.status) && !/previsto/i.test(t.status) && !t.vinculoAmbiguo) &&
+      new Set(g.map(t => t.codigo)).size === g.length;
+  }
+  function selecionar(R, historico) {
+    const T=R.titulos, codigos=new Set(T.map(t=>String(t.codigo)));
+    const vistos=new Set(), ativos=[], controles=[];
+    const criterio=o=>{
+      if (o.sit==='irregular') return true;
+      if (o.sit==='justificada'||o.sit==='corrigida') return false;
+      const g=o.titulos.map(i=>T[i]), t=g[0];
+      switch(o.regra){
+        case 'R01': case 'R23': case 'R24': {
+          if(!mesmoDocumento(g,o.regra==='R24')) return false;
+          if(o.regra!=='R24' && !g.every(x=>ehPago(x)&&x.status==='Pago')) return false;
+          const chave=g.map(x=>x.i).sort((a,b)=>a-b).join(',');
+          if(vistos.has(chave)) return false;
+          vistos.add(chave);
+          return true;
+        }
+        case 'R26': return g.every(x=>x.status==='Pago'&&!x.vinculoAmbiguo) &&
+          new Set(g.map(x=>x.codigo)).size===1 && new Set(g.map(x=>x.extrato).filter(Boolean)).size>=2 &&
+          new Set(g.map(x=>x.pagamentoId).filter(Boolean)).size>=2;
+        case 'R03': return t.somaBaixas!=null && Math.abs(r2(t.somaBaixas-t.valorPago))<=R.cfg.tolerancia && t.valorParcela>0 && ehPago(t) && !RX_NAO_DIVIDA.test(t.status) &&
+          r2(t.valorPago-t.valorParcela-t.juros-t.multa)>R.cfg.tolerancia;
+        case 'R04': return !/previsto/i.test(t.status) && (!/cancel/i.test(t.status)||t.valorPago>0);
+        case 'R18': return !/previsto/i.test(t.status) && t.saldo>0 && t.vencimento<R.hoje;
+        case 'R20': return t.status==='Pago' && t.somaBaixas!=null && t.saldo>R.cfg.tolerancia && Math.abs(r2(t.valorParcela-t.somaBaixas-t.desconto-t.abatimento))>R.cfg.tolerancia && Math.abs(r2(t.valorParcela-t.saldo-t.valorPago))>R.cfg.tolerancia &&
+          r2(t.valorParcela-t.valorPago-t.desconto-t.abatimento)>R.cfg.tolerancia;
+        case 'R27': return !!t.pagamentoId && !t.extrato && !!t.conciliacao && /pendente|nao conciliad/i.test(semAcento(t.conciliacao));
+        case 'R29': return Number(o.removido.valor_pago)>0 && !codigos.has(String(o.removido.codigo)) && !RX_NAO_DIVIDA.test(o.removido.status);
+        default: return false;
+      }
+    };
+    for(const o of R.ocorrencias){
+      o.sit=historico[o.id]?.situacao||'pendente';
+      (criterio(o)?ativos:controles).push(o);
+    }
+    R.controles=controles;
+    R.ocorrencias=ativos;
+    R.ocorrencias.forEach((o,n)=>o.n=n);
+    R.riscoFornecedor=risco(ativos,T,'fornecedor');
+    R.riscoCC=riscoCentro(ativos,T);
+    return R;
+  }
+const DC_SIT = ['a conferir no extrato', 'confirmado: pago em duplicidade', 'devolvido pelo fornecedor/banco', 'descartado: pagamentos distintos'];
+const dcCent = v => Math.round(Number(v)*100);
+const dcSoma = xs => xs.reduce((s,x)=>s+dcCent(x),0);
+const dcDoc = x => String(x||'').replace(/\D/g,'');
+const dcNome = x => String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
+function dcAvaliar(c, dados) {
+  if(c.nivel!=='PAGO_A_MAIS' || DC_SIT.slice(2).includes(c.situacao) || (c.revisao_status && !['pendente','revisar','em_analise'].includes(c.revisao_status))) return null;
+  const ps=c.pagamentos||[], palavra=dcNome(c.fornecedor).split(' ').filter(w=>w.length>=5 && !['INDUSTRIA','COMERCIO','CALCADOS','DISTRIBUIDORA','CENTRO','GRAFICA','SERVICOS','LTDA'].includes(w))[0];
+  if(!palavra || ps.length<2 || !ps.every(p=>dcCent(p.valor)===dcCent(c.valor) && dcNome(p.favorecido).split(' ').includes(palavra))) return null;
+  const ids=ps.map(p=>String((p.autenticacoes||[])[0]||p.id_pix||'').toUpperCase());
+  if(ids.some(a=>a.length<12)||new Set(ids).size!==ps.length) return null;
+  const banco=dados.banco.filter(b=>b.caso===c.id && b.ref && dcNome(b.memo).split(' ').includes(palavra) && dcCent(b.valor)===dcCent(c.valor));
+  if(new Set(banco.map(b=>b.ref)).size!==ps.length || banco.length!==ps.length) return null;
+  const ts=dados.titulos.filter(t=>t.caso===c.id);
+  const barra=ps[0].codigo_barras;
+  const repetido=/^(?:\d{44}|\d{47,48})$/.test(barra) && ps.every(p=>p.codigo_barras===barra && ['boleto','convenio'].includes(p.tipo));
+  const pix=ps.every(p=>p.tipo==='pix' && p.id_pix && p.data===ps[0].data) && new Set(ps.map(p=>p.id_pix)).size===ps.length;
+  const divergencia=pix && ts.some(t=>t.matches===1 && dcDoc(c.documento).length===14 && dcDoc(t.doc).length===14 && dcDoc(t.doc)!==dcDoc(c.documento)) &&
+    banco.some(b=>b.valores.length && (dcSoma(b.valores)!==dcCent(b.valor) || !ps.some((p,i)=>ts.filter(t=>t.pos===i+1).map(t=>dcCent(t.valor)).sort().join()===b.valores.map(dcCent).sort().join())));
+  if(!repetido && !divergencia) return null;
+  return {...c,ts,banco,repetido};
+}
+  const api = {DC_SIT,dcAvaliar,dcCent,dcDoc,dcSoma,selecionar, mesmoDocumento, ehPago, emAberto, analisar, normalizar, vincularParcelas, benfordDe, primeiroDigito, avaliarDuplicidade, vencimentoRepetido, lerCNAB240, lerTextoBanco, cruzarArquivoBanco, duplicidadeExata, REGRAS, REGRAS_DUP, PADRAO, PESO, brl, dBR, dBRa, chaveNome, parecePessoa,
     interpretarBusca, filtrarOcorrencias, filtrarTitulos, casaTitulo, numBR, despesas, CATEGORIAS, CAT_NOME, categoriaDe, tipoPorFornecedor};
   if (typeof module === 'object' && module.exports) module.exports = api; else raiz.FinAudit = api;
 })(typeof self !== 'undefined' ? self : this);
