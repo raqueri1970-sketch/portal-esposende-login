@@ -281,7 +281,7 @@ function analisar() {
 function render() {
   const pend = R.ocorrencias.filter(o => o.sit === 'pendente' || o.sit === 'em_analise').length;
   const dup = R.ocorrencias.filter(o => o.dup && (o.sit === 'pendente' || o.sit === 'em_analise') && o.sev !== 'baixa').length;
-  const abas = [['painel', 'Painel'], ['apontamentos', '📋 Apontamentos', APT.apontamentos.filter(a => a.sev === 'alta').length], ['cruzamentos', '🔗 Cruzamentos RH/Crediário', CRZ.lista ? CRZ.lista.length : null], ['duplicidade', '🕵️ Agente de Duplicidade', dup], ['comprovantes', '🧾 Duplicidade nos comprovantes', DC ? DC.filter(c => c.nivel === 'PAGO_A_MAIS' && c.situacao === 'a conferir no extrato').length : null], ['ocorrencias', 'Caixa de divergências', pend], ['fornecedores', 'Risco por fornecedor', R.riscoFornecedor.length], ['funcionarios', '👥 Funcionários · Folha × Por fora', FUNCS().length], ['descnaoaprov', '🏷 Descontos não aproveitados', DSC.n], ['despesas', '💸 Despesas'], ['descontos', '🏷 Descontos e observações', R.ocorrencias.filter(o => o.regra === 'R20' || o.regra === 'R22').length], ['centros', 'Centros de custo'], ['busca', '🔎 Busca de títulos']];
+  const abas = [['painel', 'Painel'], ['apontamentos', '📋 Apontamentos', APT.apontamentos.filter(a => a.sev === 'alta').length], ['cruzamentos', '🔗 Cruzamentos RH/Crediário', CRZ.lista ? CRZ.lista.length : null], ['duplicidade', '🕵️ Agente de Duplicidade', dup], ['comprovantes', '🧾 Duplicidade nos comprovantes', DC ? DC.length : null], ['ocorrencias', 'Caixa de divergências', pend], ['fornecedores', 'Risco por fornecedor', R.riscoFornecedor.length], ['funcionarios', '👥 Funcionários · Folha × Por fora', FUNCS().length], ['descnaoaprov', '🏷 Descontos não aproveitados', DSC.n], ['despesas', '💸 Despesas'], ['descontos', '🏷 Descontos e observações', R.ocorrencias.filter(o => o.regra === 'R20' || o.regra === 'R22').length], ['centros', 'Centros de custo'], ['busca', '🔎 Busca de títulos']];
   $('tabs').innerHTML = abas.map(([k, t, c]) => `<button class="${ABA === k ? 'on' : ''}" onclick="aba('${k}')">${t}${c != null ? `<span class="cnt">${n0(c)}</span>` : ''}</button>`).join('')
     + `<span style="flex:1"></span><button title="Imprimir ou salvar em PDF exatamente o que está na tela (com a busca e os filtros atuais)" onclick="imprimirTela()">🖨 Imprimir tela</button><button title="Baixar as tabelas desta tela em Excel" onclick="excelTela()">⬇ Excel da tela</button>`;
   ({painel, apontamentos: apontamentosAba, funcionarios: funcionariosAba, descnaoaprov: descontosNaoAprovAba, cruzamentos: cruzamentosAba, duplicidade: duplicidadeAba, comprovantes: comprovantesAba, ocorrencias, fornecedores, despesas: despesasAba, descontos: descontosAba, centros, busca, regras})[ABA]();
@@ -294,50 +294,78 @@ window.aba = k => { ABA = k; render(); window.scrollTo(0, 0); };
 // (tabela fin_duplicidade_comprovantes, gravada pela auditoria de 21/10/2026). PAGO_A_MAIS = mesmo código de barras pago de novo
 // ou mais pagamentos no banco do que títulos no Sallamo; SUSPEITA = mesmo favorecido/valor/dia sem documento que diferencie;
 // EXPLICADO = um título distinto no Sallamo para cada pagamento. As fotos vêm de fin_comprovantes (achadas pela autenticação).
-let DC = null, DCN = 'PAGO_A_MAIS';
-const DC_NIVEL = {PAGO_A_MAIS: 'Pago mais de uma vez', SUSPEITA: 'Suspeitas', EXPLICADO: 'Explicadas pelo Sallamo'};
+let DC = null, dcTotal=0, dcBusy=false;
 const DC_SIT = ['a conferir no extrato', 'confirmado: pago em duplicidade', 'devolvido pelo fornecedor/banco', 'descartado: pagamentos distintos'];
+const dcCent = v => Math.round(Number(v)*100);
+const dcSoma = xs => xs.reduce((s,x)=>s+dcCent(x),0);
+const dcDoc = x => String(x||'').replace(/\D/g,'');
+const dcNome = x => String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
+function dcAvaliar(c, dados) {
+  if(c.nivel!=='PAGO_A_MAIS' || DC_SIT.slice(2).includes(c.situacao) || (c.revisao_status && c.revisao_status!=='pendente')) return null;
+  const ps=c.pagamentos||[], palavra=dcNome(c.fornecedor).split(' ').filter(w=>w.length>=5 && !['INDUSTRIA','COMERCIO','CALCADOS','DISTRIBUIDORA','CENTRO','GRAFICA','SERVICOS','LTDA'].includes(w))[0];
+  if(!palavra || ps.length<2 || !ps.every(p=>dcCent(p.valor)===dcCent(c.valor) && dcNome(p.favorecido).split(' ').includes(palavra))) return null;
+  const ids=ps.map(p=>String((p.autenticacoes||[])[0]||p.id_pix||'').toUpperCase());
+  if(ids.some(a=>a.length<12)||new Set(ids).size!==ps.length) return null;
+  const banco=dados.banco.filter(b=>b.caso===c.id && b.ref && dcNome(b.memo).split(' ').includes(palavra) && dcCent(b.valor)===dcCent(c.valor));
+  if(new Set(banco.map(b=>b.ref)).size!==ps.length || banco.length!==ps.length) return null;
+  const ts=dados.titulos.filter(t=>t.caso===c.id);
+  const barra=ps[0].codigo_barras;
+  const repetido=/^(?:\d{44}|\d{47,48})$/.test(barra) && ps.every(p=>p.codigo_barras===barra && ['boleto','convenio'].includes(p.tipo));
+  const pix=ps.every(p=>p.tipo==='pix' && p.id_pix && p.data===ps[0].data) && new Set(ps.map(p=>p.id_pix)).size===ps.length;
+  const divergencia=pix && ts.some(t=>t.matches===1 && dcDoc(c.documento).length===14 && dcDoc(t.doc).length===14 && dcDoc(t.doc)!==dcDoc(c.documento)) &&
+    banco.some(b=>b.valores.length && (dcSoma(b.valores)!==dcCent(b.valor) || !ps.some((p,i)=>ts.filter(t=>t.pos===i+1).map(t=>dcCent(t.valor)).sort().join()===b.valores.map(dcCent).sort().join())));
+  if(!repetido && !divergencia) return null;
+  return {...c,ts,banco,repetido};
+}
 async function carregarDC() {
-  const {data, error} = await sb.from('fin_duplicidade_comprovantes').select('*').order('valor_a_mais', {ascending: false});
-  if (error) { toast('Erro ao ler os casos: ' + error.message); DC = []; return; }
-  DC = data || [];
+  const [a,b]=await Promise.all([sb.from('fin_duplicidade_comprovantes').select('*').order('valor_a_mais',{ascending:false}),sb.rpc('fin_dc_composicao')]);
+  if(a.error||b.error||!a.data||!b.data) throw Error('Falha ao obter evidências');
+  dcTotal=a.data.length;
+  DC=a.data.map(c=>dcAvaliar(c,b.data)).filter(Boolean);
+}
+function dcDetalhe(c,p,i) {
+  const ts=c.ts.filter(t=>t.pos===i+1);
+  const total=dcSoma(ts.map(t=>t.valor)), dif=dcCent(p.valor)-total;
+  return `<div style="border:1px solid #cbd5e1;border-radius:10px;padding:12px;min-width:0">
+  <b>Comprovante ${i+1} · ${dBRa(p.data)} · ${brl(p.valor)}</b>
+  <div class="small" style="overflow-wrap:anywhere">${esc(p.arquivo)} · pág. ${esc(p.pagina)}<br>Autenticação ${esc((p.autenticacoes||[]).join(', '))} ${p.id_pix?'<br>PIX '+esc(p.id_pix):''}</div>
+  ${ts.length?`<div class="tw" style="overflow:auto"><table><tr><th>Título</th><th>NF</th><th>Parcela</th><th class="num">Valor</th></tr>
+  ${ts.map(t=>{
+    const ok=t.matches===1, doc=dcDoc(t.doc), conflito=ok && doc.length===14 && dcDoc(c.documento).length===14 && doc!==dcDoc(c.documento);
+    return `<tr><td><b>${esc(t.codigo)}</b></td><td>${!ok?'A verificar':t.nf?esc(t.nf):'<b style="color:var(--bad)">Sem NF</b>'}</td><td>${ok?esc(t.parcela||'—'):'—'}</td><td class="num">${brl(t.valor)}</td></tr>
+    <tr><td colspan="4" class="small" style="white-space:normal">${ok?esc(t.fornecedor)+' · '+(doc.length===14?esc(doc.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/,'$1.$2.$3/$4-$5')):'Documento não exibido')+(conflito?' <b style="color:var(--bad)">CNPJ diferente do favorecido</b>':'')+' · Competência '+dBRa(t.competencia):'Parcela sem correspondência única'} · Venc. ${dBRa(t.vencimento)}</td></tr>`;
+  }).join('')}</table></div><b>${ts.length} título(s) · ${brl(total/100)}</b> · Diferença ${brl(dif/100)}`:'<p>Sem título vinculado por autenticação.</p>'}</div>`;
 }
 async function comprovantesAba() {
-  if (!DC) { $('corpo').innerHTML = '<div class="card">Carregando os casos dos comprovantes…</div>'; await carregarDC(); return render(); }
-  const tot = k => DC.filter(c => c.nivel === k).reduce((s, c) => s + Number(c.valor_a_mais || 0), 0);
-  const n = k => DC.filter(c => c.nivel === k).length;
-  const cs = DC.filter(c => c.nivel === DCN);
-  $('corpo').innerHTML = `
-  <h2>Duplicidade nos comprovantes de pagamento · pasta S:\\2026</h2>
-  <p class="small mut">Todos os comprovantes de jan–out/2026 foram lidos (18.978 páginas) e comparados entre si: mesmo fornecedor, mesmo valor, mesmo dia, comprovantes diferentes. De junho em diante, cada caso também foi conferido contra os títulos do Sallamo. Confirme cada caso no extrato do Santander e registre a situação.</p>
-  <div class="grid">
-    ${kpi('Pago mais de uma vez', brl(tot('PAGO_A_MAIS')), `${n('PAGO_A_MAIS')} casos com prova`, 'k-bad')}
-    ${kpi('Suspeitas', brl(tot('SUSPEITA')), `${n('SUSPEITA')} casos sem documento que diferencie`, 'k-warn')}
-    ${kpi('Explicadas pelo Sallamo', n0(n('EXPLICADO')), 'um título diferente para cada pagamento', 'k-ok')}
-  </div>
-  <div class="row" style="gap:8px;margin:12px 0">${Object.keys(DC_NIVEL).map(k => `<button class="btn ${DCN === k ? 'on' : ''}" onclick="dcNivel('${k}')">${DC_NIVEL[k]} (${n(k)})</button>`).join('')}</div>
-  ${cs.map((c, i) => `<div class="card" style="margin-bottom:10px">
-    <div class="row" style="justify-content:space-between;gap:12px;flex-wrap:wrap">
-      <div><b>${esc(c.fornecedor || '(favorecido não lido)')}</b> <span class="small mut">${esc(c.documento || '')}</span><br>
-      <span class="small">${brl(c.valor)} × ${c.qtd} · ${(c.datas || []).map(dBRa).join(', ')}</span></div>
-      ${c.nivel !== 'EXPLICADO' ? `<div class="num" style="color:var(--${c.nivel === 'PAGO_A_MAIS' ? 'bad' : 'warn'});font-weight:700">${brl(c.valor_a_mais)} a mais</div>` : ''}
-    </div>
-    <div class="small" style="margin-top:6px">${esc(c.prova || '')}</div>
-    <div class="tw" style="margin-top:6px"><table><tr><th>Data</th><th class="num">Valor</th><th>Autenticação / ID</th><th>Comprovante (arquivo · página)</th></tr>
-    ${(c.pagamentos || []).map(p => `<tr><td>${dBRa(p.data)}</td><td class="num">${brl(p.valor)}</td><td class="small" style="word-break:break-all">${esc((p.autenticacoes || []).join(', ') || p.id_pix || '-')}</td><td class="small">${esc(String(p.arquivo || '').replace('S:\\2026\\', ''))} · pág. ${p.pagina}</td></tr>`).join('')}</table></div>
-    ${c.titulos_sallamo ? `<div class="small mut" style="margin-top:4px">Títulos no Sallamo: ${c.titulos_sallamo.map(t => `${esc(t.codigo)} (${dBRa(t.pagamento)})`).join(', ')}</div>` : ''}
-    <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap">
-      <label class="small">Situação <select onchange="dcSituacao(${c.id}, this.value)">${DC_SIT.map(s => `<option ${s === c.situacao ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
-      <button class="btn" onclick="dcFotos(${c.id}, this)">📎 Ver fotos anexadas</button>
-    </div>
-    <div class="fotos" id="dcf${c.id}"></div>
-  </div>`).join('') || '<div class="card">Nenhum caso nesta situação.</div>'}`;
+  if(!DC) {
+    $('corpo').innerHTML='<div class="card" id="dcEspera">Conferindo comprovantes, parcelas e extrato…</div>';
+    if(dcBusy) return;
+    dcBusy=true;
+    try {await carregarDC(); if($('dcEspera')) render();}
+    catch(e){if($('dcEspera')) $('dcEspera').innerHTML='Não foi possível validar os dados. <button class="btn" onclick="dcRecarregar()">Tentar novamente</button>';}
+    finally {dcBusy=false;}
+    return;
+  }
+  $('corpo').innerHTML=`<h2>Comprovantes · ${DC.length} apontamento(s) com evidência</h2>
+  <p class="small">${dcTotal} casos analisados · ${dcTotal-DC.length} fora da lista. Exigimos autenticações distintas e débitos com referências diferentes, valor igual e nome compatível nas datas dos comprovantes. Também exigimos linha digitável repetida ou divergência de composição e CNPJ no PIX. A ausência de evidência não encerra a revisão.</p><button class="btn" onclick="dcRecarregar()">Atualizar evidências</button>
+  ${DC.map(c=>`<div class="card" style="margin-bottom:16px">
+  <h3>${esc(c.fornecedor)} · ${esc(c.documento)} · ${brl(c.valor)} × ${c.pagamentos.length}</h3>
+  <b>${c.repetido?'Boleto ou convênio repetido · verificar possível duplicidade':'Divergência de conciliação PIX · conferir a destinação dos pagamentos'}</b>
+  <p class="small">${c.repetido?'Mesma linha digitável nos comprovantes · '+esc(c.pagamentos[0].codigo_barras):'Há CNPJ divergente e a composição bancária difere dos títulos associados às fotos.'} ${c.pagamentos.some(p=>!c.banco.some(b=>b.dia===p.data))?'<b>Há data de comprovante sem débito correspondente no mesmo dia.</b>':''} Confira eventuais estornos antes de concluir.</p>
+  <h4>Extrato importado · débitos compatíveis</h4>
+  ${c.banco.map(b=>`<div class="small" style="margin-bottom:8px;overflow-wrap:anywhere"><b>${dBRa(b.dia)} · ${brl(b.valor)} · ${esc(b.memo)}</b> · ${esc(b.conta)} · Ref. ${esc(b.ref)} · ${esc(b.status)}<br>${b.valores.length?b.valores.length+' vínculos · '+b.valores.map(x=>brl(x)).join(' + ')+' = '+brl(dcSoma(b.valores)/100)+(dcSoma(b.valores)!==dcCent(b.valor)?' <b>· Diferença entre vínculos e débito '+brl((dcSoma(b.valores)-dcCent(b.valor))/100)+'</b>':''):'Sem valores vinculados na importação'}</div>`).join('')}
+  <h4>Composição sugerida pelos anexos do Sallamo</h4>
+  <p class="small">O vínculo da foto não comprova a destinação do débito. Compare com o extrato acima.</p>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:10px">${c.pagamentos.map((p,i)=>dcDetalhe(c,p,i)).join('')}</div>
+  <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap"><label>Situação <select onchange="dcSituacao(${c.id},this.value)">${DC_SIT.includes(c.situacao)?'':'<option disabled selected>Em revisão</option>'}${DC_SIT.map(s=>`<option ${s===c.situacao?'selected':''}>${s}</option>`).join('')}</select></label>
+  <button class="btn" onclick="dcFotos(${c.id}, this)">📎 Ver fotos anexadas</button></div><div class="fotos" id="dcf${c.id}"></div></div>`).join('')||'<div class="card">Nenhum caso atende aos critérios atuais.</div>'}`;
 }
-window.dcNivel = k => { DCN = k; render(); };
+window.dcRecarregar = () => { DC=null; render(); };
 window.dcSituacao = async (id, s) => {
   const {error} = await sb.from('fin_duplicidade_comprovantes').update({situacao: s}).eq('id', id);
   if (error) return toast('Erro ao salvar: ' + error.message);
   const c = DC.find(x => x.id === id); if (c) c.situacao = s;
+  if (DC_SIT.slice(2).includes(s)) { DC=DC.filter(x=>x.id!==id); render(); }
   toast('Situação salva.');
 };
 // As fotos foram anexadas aos títulos do Sallamo com a autenticação na observação; acha-se por ela.
@@ -351,9 +379,9 @@ window.dcFotos = async (id, btn) => {
   for (const f of data || []) {
     const k = (f.observacao || '').match(/autenticação ([0-9A-Z, ]+)/); if (vistos.has(f.arquivo_nome + (k ? k[1] : ''))) continue;
     vistos.add(f.arquivo_nome + (k ? k[1] : ''));
-    cards.push(await cardFoto('fin-comprovantes', f.arquivo_path, f.tipo, `Título ${esc(f.codigo)} · pago ${dBRa(f.pagamento)}`, esc(f.arquivo_nome || '')));
+    cards.push(await cardFoto('fin-comprovantes', f.arquivo_path, f.tipo, `Comprovante · pago ${dBRa(f.pagamento)}`, esc(f.arquivo_nome || '')));
   }
-  el.innerHTML = cards.join('') || '<span class="vazio">Nenhuma foto anexada (jan–mai não tem títulos do Sallamo no sistema; veja o arquivo e a página na tabela acima).</span>';
+  el.innerHTML = cards.join('') || '<span class="vazio">Nenhuma foto localizada. Confira o arquivo e a página indicados no cartão.</span>';
   btn.disabled = false;
 };
 
