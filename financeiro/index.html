@@ -6,7 +6,7 @@
 <title>Auditoria Financeira</title>
 <meta name="theme-color" content="#070b16">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="auditoria.js?v=20261221-3"></script>
+<script src="auditoria.js?v=20261221-4"></script>
 <script src="apontamentos.js?v=20261221-3"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -895,12 +895,12 @@ function vereditoDup() {
   const linha = (rot, n, valor, ruim, extra) => `<tr><td class="small">${rot}</td><td class="num b" style="color:${n ? (ruim ? '#fca5a5' : '#fcd34d') : '#86efac'}">${n ? n0(n) : '✓ nenhum'}</td><td class="num">${n && valor ? brl(valor) : '—'}</td><td class="small mut">${extra || ''}</td></tr>`;
   return `<div class="card" style="margin-top:12px;border-color:${sim ? 'rgba(239,68,68,.55)' : 'rgba(34,197,94,.45)'}">
     <div class="b" style="font-size:15px">❓ Já houve pagamento em duplicidade? <span class="small mut" style="font-weight:500">— conferência documental do período</span></div>
-    <div style="font-size:22px;font-weight:800;margin-top:8px;color:${sim ? '#fca5a5' : '#86efac'}">${sim ? `⚠ ${n0(fortes.length)} suspeita(s) para conferir com o comprovante — até ${brl(soma(fortes))} podem ter saído a mais` : 'Nenhum caso atende a esta regra de repetição'}</div>
+    <div style="font-size:22px;font-weight:800;margin-top:8px;color:${sim ? '#fca5a5' : '#86efac'}">${sim ? `⚠ ${n0(fortes.length)} suspeita(s) para conferir com o comprovante — até ${brl(soma(fortes))} podem ter saído a mais` : 'Nenhuma repetição com o mesmo vencimento nesta regra. Confira também as NFs e a prevenção abaixo.'}</div>
     <div class="small mut">Período carregado: ${esc($('info').textContent.split(' · ')[0])} · ${n0(E.pagos)} pagamentos conferidos. <b>Confirmado só com os dois comprovantes (ou o extrato)</b>: anexe as fotos no caso e marque <b>Irregular</b>. Para ver o histórico todo, escolha <b>Tudo (2024 → 2027)</b> e clique em Analisar.</div>
     <div class="tw" style="margin-top:10px"><table><tr><th>Verificação</th><th class="num">Casos</th><th class="num">Valor</th><th></th></tr>
       ${linha('<b>Mesma parcela paga 2×</b>: mesmo título e mesmo vencimento baixados em datas diferentes, somando mais que a parcela', E.mesmaParcela.length, soma(E.mesmaParcela), true, 'suspeita forte')}
       ${linha('<b>Títulos diferentes</b>: mesmo fornecedor, valor, vencimento e loja, os dois pagos', E.titulosDiferentes.length, soma(E.titulosDiferentes), true, 'nota lançada 2×? — conferir NF e comprovantes')}
-      ${linha('<b>Prevenção</b>: título a pagar que repete um já pago ou outro em aberto (segurar antes de pagar)', evit.length, soma(evit.map(o => o.prev), 'evitavel'), false, 'lista abaixo')}
+      ${linha('<b>Prevenção</b>: título a pagar que repete um já pago ou outro em aberto (conferir antes de pagar)', evit.length, soma(evit.map(o => o.prev), 'evitavel'), false, 'lista abaixo')}
       <tr><td colspan="4" class="small mut" style="padding-top:10px"><b>Outros padrões sem evidência suficiente</b> (não entra na conta):</td></tr>
       ${[['Parcelas diferentes do mesmo título pagas no mesmo dia (ex.: adiantamento diário)', E.parcelasMesmoDia, E.parcelasMesmoDiaValor, 'vencimentos diferentes'],
         ['Itens iguais dentro do mesmo título (uma linha por maquininha, funcionário, loja…)', E.itensIguais.length, soma(E.itensIguais, 'aConferir'), 'mesma nota, uma baixa — se estiverem numa loja só, veja R25 (centro de custo)'],
@@ -975,7 +975,7 @@ function duplicidadeAba() {
     ${kpi('Alta confiança', n0(alta.length), brl(soma(alta, 'excesso')) + ' podem ter saído a mais', 'k-bad')}
     ${kpi('Pode ter saído a mais', brl(soma(todos.filter(o => o.dup.nota >= 45), 'excesso')), 'média + alta · confirmar no extrato e cobrar devolução', 'k-bad')}
     ${kpi('Folha, pensão, VT, Uber, reembolso', n0(folha.length), brl(soma(folha, 'excesso')) + ' podem ter saído a mais', 'k-pur')}
-    ${kpi('🛑 Prevenção (a pagar repetido)', n0(prev.length), `${n0(prevA.length)} já pagos antes · evitar ${brl(prev.reduce((s, o) => s + o.prev.evitavel, 0))}`, prevA.length ? 'k-bad' : 'k-ok')}
+    ${kpi('🛑 Prevenção (a pagar repetido)', n0(prev.length), `${n0(prevA.length)} com pagamento anterior · conferir ${brl(prev.reduce((s, o) => s + o.prev.evitavel, 0))}`, prevA.length ? 'k-bad' : 'k-ok')}
   </div>
   <div class="filtros">
     <select onchange="DP.conf=this.value;DP.pag=0;render()">${[['am', 'Confiança: média e alta'], ['alta', 'Só alta confiança'], ['baixa', 'Só baixa confiança'], ['', 'Todas as confianças']].map(([v, t]) => `<option value="${v}" ${DP.conf === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
@@ -990,10 +990,10 @@ function duplicidadeAba() {
   ${pags > 1 ? `<div class="pag"><button class="btn" ${DP.pag ? '' : 'disabled'} onclick="DP.pag--;render();window.scrollTo(0,0)">‹ Anterior</button><span class="small mut">página ${DP.pag + 1} de ${pags}</span><button class="btn" ${DP.pag < pags - 1 ? '' : 'disabled'} onclick="DP.pag++;render();window.scrollTo(0,0)">Próxima ›</button></div>` : ''}
   <h2>🛑 Prevenção — títulos a pagar repetidos (ainda não é duplicidade)</h2>
   <div class="small mut">Mesma NF, parcela, CNPJ, competência, centro e valor. Compare a série, o XML e os vencimentos antes de decidir. Pagamentos futuros podem corresponder a obrigações diferentes.</div>
-  <div class="tw" style="margin-top:8px;max-height:460px;overflow:auto"><table><tr><th>Grav.</th><th>Fornecedor</th><th>O que fazer</th><th>Títulos (situação)</th><th class="num">Evitar pagar</th><th>Análise</th></tr>
+  <div class="tw" style="margin-top:8px;max-height:460px;overflow:auto"><table><tr><th>Grav.</th><th>Fornecedor</th><th>O que fazer</th><th>Títulos (situação)</th><th class="num">Valor a conferir</th><th>Análise</th></tr>
     ${prev.map(o => `<tr class="clic" onclick="abrir(${o.n})"><td>${sevChip(o.sev)}</td><td class="small b">${esc(o.fornecedor)}<br><span class="mut" style="font-weight:400">${esc(o.cc || '')}</span></td>
-      <td class="small">${o.prev.pagos ? '<b style="color:#fca5a5">Não pagar — já foi pago</b>' : '<b style="color:#fcd34d">Cancelar o lançamento repetido</b>'}</td>
-      <td class="small">${o.titulos.map(i => { const t = R.titulos[i]; return `${esc(t.codigo)} · ${esc(t.status)} · ${t.pagamento ? 'pago ' + dBRa(t.pagamento) : 'venc. ' + dBRa(t.vencimento)}`; }).join('<br>')}</td>
+      <td class="small">${o.prev.pagos ? '<b style="color:#fca5a5">Comparar a baixa anterior com a NF</b>' : '<b style="color:#fcd34d">Conferir XML e cronograma antes de pagar</b>'}</td>
+      <td class="small">${o.titulos.map(i => { const t = R.titulos[i]; return `Título ${esc(t.codigo)} · NF ${esc(t.documento||"—")} · parcela ${esc(t.parcela||"—")} · ${esc(t.status)} · ${t.pagamento ? 'pago ' + dBRa(t.pagamento) : 'venc. ' + dBRa(t.vencimento)}`; }).join('<br>')}</td>
       <td class="num b">${brl(o.prev.evitavel)}</td><td>${sitChip(o.sit)}</td></tr>`).join('') || '<tr><td colspan="6" class="mut" style="text-align:center;padding:20px">✓ Nenhum título a pagar repetido no período.</td></tr>'}
     ${prev.length ? `<tr class="tot"><td colspan="4">TOTAL (${n0(prev.length)})</td><td class="num">${brl(prev.reduce((s, o) => s + o.prev.evitavel, 0))}</td><td></td></tr>` : ''}
   </table></div>
