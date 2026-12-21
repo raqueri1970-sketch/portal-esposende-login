@@ -1,7 +1,7 @@
 // Auditoria Financeira · acréscimos de 16/12/2026
 //  1) ✅ Conferência dos números: cada card do painel recalculado por outro caminho, com o que fecha e o que não fecha.
-//  2) 🏷 Descontos não aproveitados (cruzamento SAL_DESCONTO_NAO_APROVEITADO, calculado no banco com os boletos).
-//  3) 👥 Funcionários · Folha × Por fora: para cada pessoa do RH que recebeu pelo contas a pagar, mês a mês, duas colunas
+//  2) 🏷 Descontos estimados (cruzamento SAL_DESCONTO_NAO_APROVEITADO, calculado no banco com os boletos).
+//  3) 👥 Funcionários · Folha × Contas a pagar: para cada pessoa do RH que recebeu pelo contas a pagar, mês a mês, duas colunas
 //     lado a lado — o que saiu na FOLHA (rh_folhas_competencias) e o que saiu POR FORA (Sallamo / cruzamentos).
 //  4) Comparativo lado a lado para todo caso de duplicidade/repetição (eventos em colunas, verde = igual, amarelo = diferente).
 //  5) Impressão / PDF e Excel em qualquer tela, busca e detalhe (imprimirTela, imprimirModal, excelTela, excelModal).
@@ -83,8 +83,8 @@ function conferencia() {
     const desconh = [...new Set(CRZ.lista.map(c => c.tipo))].filter(t => !AP.CRUZ[t]);
     const sobre = APT.apontamentos.filter(a => a.valorSobreposto > 0);
     add('Cruzamentos do banco × mostrados na tela', CRZ.bruto || CRZ.lista.length, CRZ.lista.length, !desconh.length,
-      `${n0(CRZ.bruto || CRZ.lista.length)} casos no banco; ${n0((CRZ.bruto || CRZ.lista.length) - CRZ.lista.length)} repetidos entre a base antiga e a nova (mesmo CPF) contados uma vez.` +
-      (desconh.length ? ` Tipos sem descrição: ${desconh.join(', ')} (entram como apontamento genérico).` : ' Todos os tipos aparecem nos apontamentos.') +
+      `${n0(CRZ.bruto || CRZ.lista.length)} casos no banco; ${n0((CRZ.bruto || CRZ.lista.length) - (CRZ.origem||CRZ.lista).length)} sobreposições entre fontes e ${n0((CRZ.controles||[]).length)} registros disponíveis em Consulta de sinais.` +
+      (desconh.length ? ` Tipos sem descrição: ${desconh.join(', ')} (entram como apontamento genérico).` : ' Tipos ativos identificados.') +
       (sobre.length ? ` Valor já contado em outra regra e não somado de novo: ${sobre.map(a => `${a.cod} ${brl(a.valorSobreposto)}`).join(' · ')}.` : ''), `aba('cruzamentos')`);
   }
   return {previsto, linhas: L, ok: L.filter(l => !l.info && l.ok).length, ruins: L.filter(l => !l.ok).length};
@@ -123,7 +123,7 @@ window.smartR29 = () => {
 
 // ---------- 2) DESCONTOS NÃO APROVEITADOS ----------
 function calcularDescontos() {
-  const L = (CRZ.lista || []).filter(c => c.tipo === 'SAL_DESCONTO_NAO_APROVEITADO').sort((a, b) => Number(b.valor) - Number(a.valor));
+  const L = (CRZ.origem || CRZ.lista || []).filter(c => c.tipo === 'SAL_DESCONTO_NAO_APROVEITADO').sort((a, b) => Number(b.valor) - Number(a.valor));
   // Pagas COM ATRASO não entram aqui: o desconto se perdeu pelo atraso, não por pagar cheio em dia. Vão para Juros e Atrasos (DSC.atraso).
   const atraso = L.flatMap(c => parcelasAtraso(c).map(p => ({...p, fornecedor: c.pessoa, raiz: c.cpf || ''})))
     .sort((a, b) => String(a.pago_em || '').localeCompare(String(b.pago_em || '')));
@@ -139,9 +139,9 @@ const parcelasAtraso = c => parcelasTodas(c).filter(ehAtrasado);
 function tabelaDescontoAtraso() {
   const A = DSC.atraso || [];
   if (!A.length) return '';
-  return `<h2>Desconto de pontualidade perdido por pagar com atraso</h2>
+  return `<h2>Desconto estimado por pagar com atraso</h2>
   <div class="explica">Fornecedores que dão desconto para pagamento até o vencimento. Estas parcelas foram pagas <b>depois do vencimento</b>: além do acréscimo, perdemos o desconto.
-    Total de desconto perdido: <b>${brl(DSC.atrasoValor)}</b> em ${n0(A.length)} parcela(s). Não entram em "Descontos não aproveitados", que mostra só as pagas em dia pelo valor cheio.</div>
+    Desconto potencial: <b>${brl(DSC.atrasoValor)}</b> em ${n0(A.length)} parcela(s). Não entram em "Descontos estimados", que mostra só as pagas em dia pelo valor cheio.</div>
   <div class="tw" style="margin-top:10px;max-height:420px;overflow:auto"><table><tr><th>Fornecedor</th><th>NF</th><th>Compra</th><th>Parcela</th><th>Vencimento</th><th>Pago em</th><th class="num">Dias de atraso</th><th class="num">Boleto (cheio)</th><th class="num">Pago</th><th class="num">Acréscimo</th><th class="num">Desconto perdido</th></tr>
     ${A.map(p => { const d = p.vencimento && p.pago_em ? Math.round((Date.parse(p.pago_em + 'T12:00:00Z') - Date.parse(p.vencimento + 'T12:00:00Z')) / 86400000) : '';
       return `<tr><td>${esc(p.fornecedor)}</td><td>${esc(p.nf || '')}</td><td>${esc(p.compra || '')}</td><td>${esc(p.parcela || '')}</td><td>${dBRa(p.vencimento)}</td><td>${dBRa(p.pago_em)}</td><td class="num">${d}</td><td class="num">${brl(p.boleto)}</td><td class="num">${brl(p.pago)}</td><td class="num">${brl(Math.max(0, Number(p.pago || 0) - Number(p.boleto || 0)))}</td><td class="num b">${brl(p.desconto_esperado)}</td></tr>`; }).join('')}
@@ -156,13 +156,13 @@ function descontosNaoAprovAba() {
     Calculado no banco com a API nova do Sallamos (cruzamento <code>SAL_DESCONTO_NAO_APROVEITADO</code>).</div>
   <div class="grid" style="margin-top:12px">
     ${kpi('Desconto perdido (pago em dia)', brl(DSC.valor), `${n0(DSC.n)} fornecedor(es) · ${n0(DSC.parcelas)} parcela(s)`, DSC.n ? 'k-bad' : 'k-ok')}
-    ${kpi('Pagas com atraso → Juros e Atrasos', brl(DSC.atrasoValor), DSC.atraso.length ? `${n0(DSC.atraso.length)} parcela(s) pagas depois do vencimento perderam o desconto` : 'nenhuma parcela paga com atraso', DSC.atraso.length ? 'k-warn' : 'k-ok', `smartCard('juros')`)}
-    ${kpi('Custo financeiro evitável', brl(DSC.valor + DSC.atrasoValor + I.juros), `desconto perdido em dia ${brl(DSC.valor)} + desconto perdido por atraso ${brl(DSC.atrasoValor)} + acréscimos por atraso ${brl(I.juros)}`, 'k-bad', `smartCard('juros')`)}
+    ${kpi('Pagas com atraso → Juros e Atrasos', brl(DSC.atrasoValor), DSC.atraso.length ? `${n0(DSC.atraso.length)} parcela(s) pagas depois do vencimento com desconto potencial` : 'nenhuma parcela paga com atraso', DSC.atraso.length ? 'k-warn' : 'k-ok', `smartCard('juros')`)}
+    ${kpi('Estimativa a conferir', brl(DSC.valor + DSC.atrasoValor + I.juros), `desconto estimado em dia ${brl(DSC.valor)} + desconto estimado por atraso ${brl(DSC.atrasoValor)} + acréscimos por atraso ${brl(I.juros)}`, 'k-bad', `smartCard('juros')`)}
   </div>
-  <div class="row" style="margin:12px 0"><span style="flex:1"></span><button class="btn" onclick="imprimirTela('Descontos não aproveitados')">🖨 PDF / imprimir</button><button class="btn" onclick="excelTela('descontos_nao_aproveitados')">⬇ Excel</button></div>
+  <div class="row" style="margin:12px 0"><span style="flex:1"></span><button class="btn" onclick="imprimirTela('Descontos estimados')">🖨 PDF / imprimir</button><button class="btn" onclick="excelTela('descontos_nao_aproveitados')">⬇ Excel</button></div>
   ${DSC.lista.map(c => { const P = parcelasDesc(c), tb = P.reduce((s, p) => s + Number(p.boleto || 0), 0), tp = P.reduce((s, p) => s + Number(p.pago || 0), 0), td = P.reduce((s, p) => s + Number(p.desconto_esperado || 0), 0);
     return `<div class="card dcard c-alta" style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><div><b style="font-size:15px">${esc(c.pessoa)}</b> <span class="small mut">${c.cpf ? 'raiz CNPJ ' + esc(c.cpf) : ''}</span>
-      <div class="small" style="margin-top:4px">${esc(String(c.detalhe || '').replace(/\s*Outras \d+ pagas com atraso perderam[^.]*\.?/i, ''))}</div>${parcelasAtraso(c).length ? `<div class="small mut" style="margin-top:2px">${n0(parcelasAtraso(c).length)} parcela(s) paga(s) com atraso (desconto perdido ${brl(parcelasAtraso(c).reduce((s, p) => s + Number(p.desconto_esperado || 0), 0))}) estão em <a href="#" onclick="smartCard('juros');return false">Juros e Atrasos ›</a>.</div>` : ''}</div><div class="num"><div style="font-size:19px;font-weight:800;color:#fca5a5">${brl(c.valor)}</div><div class="small mut">${n0(c.qtde)} parcela(s)</div></div></div>
+      <div class="small" style="margin-top:4px">${esc(String(c.detalhe || '').replace(/\s*Outras \d+ pagas com atraso perderam[^.]*\.?/i, ''))}</div>${parcelasAtraso(c).length ? `<div class="small mut" style="margin-top:2px">${n0(parcelasAtraso(c).length)} parcela(s) paga(s) com atraso (desconto estimado ${brl(parcelasAtraso(c).reduce((s, p) => s + Number(p.desconto_esperado || 0), 0))}) estão em <a href="#" onclick="smartCard('juros');return false">Juros e Atrasos ›</a>.</div>` : ''}</div><div class="num"><div style="font-size:19px;font-weight:800;color:#fca5a5">${brl(c.valor)}</div><div class="small mut">${n0(c.qtde)} parcela(s)</div></div></div>
       ${P.length ? `<div class="tw" style="margin-top:10px;max-height:380px;overflow:auto"><table><tr><th>NF</th><th>Compra</th><th>Parcela</th><th>Vencimento</th><th>Pago em</th><th>Quando</th><th class="num">Boleto (cheio)</th><th class="num">Pago</th><th class="num">Desconto que tínhamos</th></tr>
         ${P.map(p => `<tr><td>${esc(p.nf || '')}</td><td>${esc(p.compra || '')}</td><td>${esc(p.parcela || '')}</td><td>${dBRa(p.vencimento)}</td><td>${dBRa(p.pago_em)}</td><td class="small">${esc(p.quando || '')}</td><td class="num">${brl(p.boleto)}</td><td class="num">${brl(p.pago)}</td><td class="num b">${brl(p.desconto_esperado)}</td></tr>`).join('')}
         <tr class="tot"><td colspan="6">TOTAL (${n0(P.length)} parcelas)</td><td class="num">${brl(tb)}</td><td class="num">${brl(tp)}</td><td class="num">${brl(td)}</td></tr></table></div>` : ''}</div>`; }).join('') || '<div class="card">Nenhum desconto não aproveitado no último cruzamento.</div>'}
@@ -210,10 +210,10 @@ async function carregarFolhas() {
 }
 // Liga uma pessoa à folha: pelo hash do CPF; sem CPF, pelo nome completo quando ele é único na folha.
 function folhaDe(cpf, nome) {
-  const h = hashCPF(cpf); if (h && FOLHA.porHash.has(h)) return FOLHA.porHash.get(h);
+  const h = hashCPF(cpf); if (h) return FOLHA.porHash.get(h) || null;
   const s = FOLHA.porNome.get(nomeChave(nome)); return s && s.size === 1 ? FOLHA.porHash.get([...s][0]) : null;
 }
-// Pagamentos "por fora" a partir da evidência de cada cruzamento (formatos variados) — normaliza para {data, valor, codigo, conta, origem}
+// Pagamentos "via contas a pagar" a partir da evidência de cada cruzamento (formatos variados) — normaliza para {data, valor, codigo, conta, origem}
 function pagamentosDaEvidencia(c) {
   const ev = c.evidencia, linhas = Array.isArray(ev) ? ev : ev && Array.isArray(ev.parcelas) ? ev.parcelas : ev ? [ev] : [];
   return linhas.map(l => ({data: String(l.pago_em || l.data || l.venc || l.vencimento || '').slice(0, 10), valor: Number(l.valor ?? l.pago ?? 0), codigo: String(l.codigo || l.nf || l.compra || ''),
@@ -228,30 +228,23 @@ function FUNCS() {
   const addPag = (p, x, fonte) => { const k = x.codigo + '|' + x.data + '|' + x.valor.toFixed(2), kv = x.data + '|' + x.valor.toFixed(2);
     if (p.pag.has(k) || [...p.pag.values()].some(y => y.fonte !== fonte && y.data + '|' + y.valor.toFixed(2) === kv)) return; p.pag.set(k, {...x, fonte}); };
   // a) cruzamentos do banco que envolvem funcionário (CPF)
-  for (const c of CRZ.lista || []) {
+  for (const c of CRZ.origem || CRZ.lista || []) {
     if (!AP.TIPOS_FUNC.includes(c.tipo) || /^CRED_/.test(c.tipo)) continue;
     const f = folhaDe(c.cpf, c.pessoa), chave = f ? f.chave : (hashCPF(c.cpf) || 'N:' + nomeChave(c.pessoa));
     const p = pessoa(chave, c.pessoa, c.cpf); p.tipos.add(c.tipo); p.sit = c.situacao || p.sit; p.saida = c.saida || p.saida;
     pagamentosDaEvidencia(c).forEach(x => addPag(p, x, 'crz:' + c.tipo));
   }
-  // b) títulos do Sallamo pagos a fornecedor com o mesmo nome completo de alguém da folha (nome único na folha)
-  if (FOLHA.estado === 'ok' && R) {
-    for (const t of R.titulos) {
-      if (!A.ehPago(t) || !A.parecePessoa || !A.parecePessoa(t.fornecedor)) continue;
-      const s = FOLHA.porNome.get(nomeChave(t.fornecedor)); if (!s || s.size !== 1) continue;
-      const chave = [...s][0], f = FOLHA.porHash.get(chave), p = pessoa(chave, f.nome, ''); p.tipos.add('NOME_NA_FOLHA');
-      addPag(p, {data: t.pagamento, valor: t.valorPago, codigo: String(t.codigo), conta: t.conta, origem: 'Sallamo · fornecedor com nome de funcionário'}, 'sallamo');
-    }
-  }
+  // Apenas os cruzamentos identificados. Nome, por si só, não comprova a identidade.
   _funcs = [...P.values()].map(p => {
     const f = FOLHA.estado === 'ok' ? (FOLHA.porHash.get(p.chave) || folhaDe(p.cpf, p.nome)) : null;
     const pags = [...p.pag.values()].sort((a, b) => a.data.localeCompare(b.data));
     const meses = [...new Set([...pags.map(x => x.data.slice(0, 7)), ...(f ? Object.keys(f.meses) : [])])].sort();
     const linhas = meses.map(m => { const fo = f && f.meses[m], pf = pags.filter(x => x.data.startsWith(m)), vf = r2x(pf.reduce((s, x) => s + x.valor, 0));
       const salarial = pf.some(x => /sal[aá]rio|ordenado|adiantamento|13|f[eé]rias|vale|pr[oó]-?labore/i.test(x.conta));
-      const posSaida = p.saida && m > String(p.saida).slice(0, 7) ? ' — DEPOIS do desligamento' : '';
-      const sinal = !vf ? '' : (fo && fo.liq > 0 ? (salarial ? 'folha + por fora no mesmo mês (natureza salarial): risco de pagar em dobro' : 'recebeu pela folha e também por fora') : f ? 'por fora sem folha no mês' : 'por fora (pessoa não localizada na folha)') + posSaida;
-      return {m, folha: fo || null, porFora: vf, pags: pf, sinal, alerta: !!vf && (salarial && fo && fo.liq > 0 || (p.saida && m > String(p.saida).slice(0, 7)))}; });
+      const apos = p.saida && pf.some(x=>x.data>String(p.saida).slice(0,10) && !/rescis|f[eé]rias|indeniza|acerto|reembolso/i.test(x.conta));
+      const posSaida = apos ? ' — DEPOIS do desligamento' : '';
+      const sinal = !vf ? '' : (fo && fo.liq > 0 ? (salarial ? 'folha e contas a pagar no mesmo mês · conferir rubricas' : 'recebeu pela folha e também via contas a pagar') : f ? 'via contas a pagar sem folha no mês' : 'via contas a pagar (pessoa não localizada na folha)') + posSaida;
+      return {m, folha: fo || null, porFora: vf, pags: pf, sinal, alerta: !!vf && (apos && p.tipos.has('PAGO_APOS_DESLIGAMENTO'))}; });
     const folhaTot = r2x(linhas.reduce((s, l) => s + (l.folha ? l.folha.liq : 0), 0)), porFora = r2x(pags.reduce((s, x) => s + x.valor, 0));
     const ultima = f ? f.meses[Object.keys(f.meses).sort().pop()] : null;
     return {...p, tipos: [...p.tipos], folha: f, linhas, folhaTot, porFora, ambos: linhas.filter(l => l.porFora && l.folha && l.folha.liq > 0).length, alertas: linhas.filter(l => l.alerta).length,
@@ -270,19 +263,19 @@ function funcionariosAba() {
   if (FOLHA.estado === 'nada') carregarFolhas();
   const L = funcsFiltrados(), all = FUNCS();
   const tf = L.reduce((s, p) => s + p.folhaTot, 0), tp = L.reduce((s, p) => s + p.porFora, 0);
-  $('corpo').innerHTML = `<h2>👥 Funcionários · pago pela folha × pago por fora</h2>
-  <div class="explica"><b>Duas colunas, lado a lado.</b> Para cada pessoa do RH que recebeu pelo <b>contas a pagar</b> (Sallamo), a coluna azul mostra o líquido que saiu na <b>folha</b> no período e a laranja o que saiu <b>por fora</b>.
-    Clique na pessoa para ver mês a mês. <b>⚠</b> = no mesmo mês recebeu pela folha e por fora em conta de natureza salarial (risco de pagar em dobro), ou recebeu depois do desligamento.
-    Casamento pelo CPF (cruzamentos do banco) ou pelo nome completo quando ele é único na folha.</div>
-  ${FOLHA.estado === 'carregando' ? '<div class="aviso">Carregando as folhas de pagamento do RH…</div>' : FOLHA.estado === 'erro' ? `<div class="aviso"><b>Folha não carregada:</b> ${esc(FOLHA.erro)}. A coluna "Folha" fica vazia; a coluna "Por fora" continua valendo.</div>` : FOLHA.estado === 'ok' ? `<div class="small mut" style="margin-top:6px">Folhas carregadas: ${FOLHA.meses.map(m => m.split('-').reverse().join('/')).join(', ')}.</div>` : ''}
+  $('corpo').innerHTML = `<h2>👥 Funcionários · pago pela folha × pago via contas a pagar</h2>
+  <div class="explica"><b>Duas colunas, lado a lado.</b> Para cada pessoa do RH que recebeu pelo <b>contas a pagar</b> (Sallamo), a coluna azul mostra o líquido que saiu na <b>folha</b> no período e a laranja o que saiu <b>via contas a pagar</b>.
+    Clique na pessoa para ver mês a mês. <b>⚠</b> = no mesmo mês recebeu pela folha e via contas a pagar em conta de natureza salarial (risco de pagar em dobro), ou recebeu depois do desligamento.
+    O cadastro usa o CPF disponível. A coincidência entre folha e contas a pagar exige comparação de rubricas e comprovantes.</div>
+  ${FOLHA.estado === 'carregando' ? '<div class="aviso">Carregando as folhas de pagamento do RH…</div>' : FOLHA.estado === 'erro' ? `<div class="aviso"><b>Folha não carregada:</b> ${esc(FOLHA.erro)}. A coluna "Folha" fica vazia; a coluna "Contas a pagar" continua valendo.</div>` : FOLHA.estado === 'ok' ? `<div class="small mut" style="margin-top:6px">Folhas carregadas: ${FOLHA.meses.map(m => m.split('-').reverse().join('/')).join(', ')}.</div>` : ''}
   <div class="grid" style="margin-top:12px">
-    ${kpi('Pessoas', n0(all.length), 'do RH com pagamento por fora', '', `FN.so='';render()`)}
-    ${kpi('Com alerta ⚠', n0(all.filter(p => p.alertas).length), 'folha + por fora no mesmo mês (salarial) ou após a saída', 'k-bad', `FN.so='alerta';render()`)}
-    ${kpi('Folha e por fora no mesmo mês', n0(all.filter(p => p.ambos).length), 'qualquer natureza', 'k-warn', `FN.so='ambos';render()`)}
-    ${kpi('Total por fora', brl(all.reduce((s, p) => s + p.porFora, 0)), 'pago pelo contas a pagar', 'k-warn')}
+    ${kpi('Pessoas', n0(all.length), 'do RH com pagamento via contas a pagar', '', `FN.so='';render()`)}
+    ${kpi('Com alerta ⚠', n0(all.filter(p => p.alertas).length), 'pagamento após a saída a conferir', 'k-bad', `FN.so='alerta';render()`)}
+    ${kpi('Folha e via contas a pagar no mesmo mês', n0(all.filter(p => p.ambos).length), 'qualquer natureza', 'k-warn', `FN.so='ambos';render()`)}
+    ${kpi('Total via contas a pagar', brl(all.reduce((s, p) => s + p.porFora, 0)), 'pago pelo contas a pagar', 'k-warn')}
   </div>
   <div class="filtros"><input type="search" id="busca-FN" placeholder="Filtrar por nome, CPF, cargo, situação, tipo de achado…" value="${esc(FN.q)}" oninput="FN.q=this.value;buscaDigitada('FN')">
-    ${FN.so ? `<button class="btn" onclick="FN.so='';render()">✕ ${FN.so === 'alerta' ? 'só com alerta' : 'folha e por fora no mesmo mês'}</button>` : ''}
+    ${FN.so ? `<button class="btn" onclick="FN.so='';render()">✕ ${FN.so === 'alerta' ? 'só com alerta' : 'folha e via contas a pagar no mesmo mês'}</button>` : ''}
     <button class="btn" onclick="relatorioFuncionarios()">🖨 PDF / imprimir</button><button class="btn" onclick="excelFuncionarios()">⬇ Excel</button></div>
   <div class="tw"><table><tr><th></th><th>Pessoa</th><th>Situação</th><th>Achados</th><th class="num" style="background:rgba(59,130,246,.18)">🟦 Pago pela FOLHA (líquido)</th><th class="num" style="background:rgba(249,115,22,.18)">🟧 Pago POR FORA</th><th class="num">Meses com os dois</th></tr>
     ${L.map(p => `<tr class="clic" onclick="verFuncionario('${esc(p.chave)}')"><td>${p.alertas ? '⚠' : ''}</td><td><b>${esc(p.nome)}</b>${p.cargo ? `<br><span class="small mut">${esc(p.cargo)}</span>` : ''}${p.cpf ? `<br><span class="small mut">CPF ${esc(mascCPF(p.cpf))}</span>` : ''}</td>
@@ -297,17 +290,17 @@ function tabelaFuncionario(p) {
       <td class="num">${l.folha ? brl(l.folha.bruto) : '—'}</td><td class="num">${l.folha ? brl(l.folha.desc) : '—'}</td><td class="num b">${l.folha ? brl(l.folha.liq) : '—'}</td>
       <td class="num b ${l.porFora ? 'df' : ''}">${l.porFora ? brl(l.porFora) : '—'}</td><td class="small">${l.pags.map(x => `${dBRa(x.data)} · ${brl(x.valor)}${x.codigo ? ' · cód. ' + esc(x.codigo) : ''}${x.conta ? ' · ' + esc(x.conta) : ''}`).join('<br>')}</td>
       <td class="small" style="${l.alerta ? 'color:#fca5a5;font-weight:700' : ''}">${l.alerta ? '⚠ ' : ''}${esc(l.sinal)}</td></tr>`).join('')}
-    <tr class="tot"><td>TOTAL</td><td class="num">${brl(p.linhas.reduce((s, l) => s + (l.folha ? l.folha.bruto : 0), 0))}</td><td class="num">${brl(p.linhas.reduce((s, l) => s + (l.folha ? l.folha.desc : 0), 0))}</td><td class="num">${brl(p.folhaTot)}</td><td class="num">${brl(p.porFora)}</td><td colspan="2">${n0(p.ambos)} mês(es) com folha e por fora</td></tr></table></div>`;
+    <tr class="tot"><td>TOTAL</td><td class="num">${brl(p.linhas.reduce((s, l) => s + (l.folha ? l.folha.bruto : 0), 0))}</td><td class="num">${brl(p.linhas.reduce((s, l) => s + (l.folha ? l.folha.desc : 0), 0))}</td><td class="num">${brl(p.folhaTot)}</td><td class="num">${brl(p.porFora)}</td><td colspan="2">${n0(p.ambos)} mês(es) com folha e via contas a pagar</td></tr></table></div>`;
 }
 window.verFuncionario = chave => {
   const p = FUNCS().find(x => x.chave === chave); if (!p) return;
-  abrirSmart(`${p.nome} · folha × por fora`, `${p.sit ? esc(p.sit) + ' · ' : ''}${p.cargo ? esc(p.cargo) + ' · ' : ''}achados: ${p.tipos.map(t => esc(TIPO_CURTO[t] || t)).join(', ')}. ${p.folha ? '' : 'A pessoa não foi localizada na folha carregada (sem acesso de RH, nome diferente ou não é do quadro).'}`,
-    `<div class="grid" style="margin-top:12px">${kpi('🟦 Pago pela folha (líquido)', brl(p.folhaTot), `${n0(p.linhas.filter(l => l.folha).length)} mês(es) na folha`, 'k-ok')}${kpi('🟧 Pago por fora', brl(p.porFora), `${n0(p.linhas.filter(l => l.porFora).length)} mês(es) com pagamento`, 'k-warn')}${kpi('Meses com os dois', n0(p.ambos), p.alertas ? `${n0(p.alertas)} com alerta` : 'sem alerta', p.alertas ? 'k-bad' : '')}</div>
+  abrirSmart(`${p.nome} · folha × via contas a pagar`, `${p.sit ? esc(p.sit) + ' · ' : ''}${p.cargo ? esc(p.cargo) + ' · ' : ''}achados: ${p.tipos.map(t => esc(TIPO_CURTO[t] || t)).join(', ')}. ${p.folha ? '' : 'A pessoa não foi localizada na folha carregada (sem acesso de RH, nome diferente ou não é do quadro).'}`,
+    `<div class="grid" style="margin-top:12px">${kpi('🟦 Pago pela folha (líquido)', brl(p.folhaTot), `${n0(p.linhas.filter(l => l.folha).length)} mês(es) na folha`, 'k-ok')}${kpi('🟧 Pago via contas a pagar', brl(p.porFora), `${n0(p.linhas.filter(l => l.porFora).length)} mês(es) com pagamento`, 'k-warn')}${kpi('Meses com os dois', n0(p.ambos), p.alertas ? `${n0(p.alertas)} com alerta` : 'sem alerta', p.alertas ? 'k-bad' : '')}</div>
     ${tabelaFuncionario(p)}`);
 };
 window.relatorioFuncionarios = () => {
   const L = funcsFiltrados(); if (!L.length) return toast('Nenhuma pessoa para imprimir.');
-  imprimirHTML('Funcionários · pago pela folha × pago por fora', `<div class="desc">${FN.q ? 'Filtro: ' + esc(FN.q) + ' · ' : ''}${esc(baseTxt())}. Folha = líquido (bruto − descontos) das folhas do RH; por fora = contas a pagar (Sallamo/cruzamentos).</div>` +
+  imprimirHTML('Funcionários · pago pela folha × pago via contas a pagar', `<div class="desc">${FN.q ? 'Filtro: ' + esc(FN.q) + ' · ' : ''}${esc(baseTxt())}. Folha = líquido (bruto − descontos) das folhas do RH; via contas a pagar = contas a pagar (Sallamo/cruzamentos).</div>` +
     htmlParaImpressao(`<table><tr><th></th><th>Pessoa</th><th>Situação</th><th>Achados</th><th class="num">Pago pela FOLHA</th><th class="num">Pago POR FORA</th><th class="num">Meses com os dois</th></tr>
       ${L.map(p => `<tr><td>${p.alertas ? '⚠' : ''}</td><td><b>${esc(p.nome)}</b></td><td>${esc(p.sit || '')}</td><td>${p.tipos.map(t => esc(TIPO_CURTO[t] || t)).join(', ')}</td><td class="num">${p.folha ? brl(p.folhaTot) : 'não localizado'}</td><td class="num">${brl(p.porFora)}</td><td class="num">${n0(p.ambos)}</td></tr>`).join('')}
       <tr class="tot"><td colspan="4">TOTAL (${n0(L.length)} pessoas)</td><td class="num">${brl(L.reduce((s, p) => s + p.folhaTot, 0))}</td><td class="num">${brl(L.reduce((s, p) => s + p.porFora, 0))}</td><td></td></tr></table>
@@ -317,10 +310,10 @@ window.excelFuncionarios = async () => {
   await carregarXLSX();
   const L = funcsFiltrados(), wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...L.map(p => ({Pessoa: p.nome, CPF: mascCPF(p.cpf), Situação: p.sit, Cargo: p.cargo, Achados: p.tipos.map(t => TIPO_CURTO[t] || t).join(', '),
-    'Pago pela folha (líquido)': p.folha ? p.folhaTot : null, 'Pago por fora': p.porFora, 'Meses com os dois': p.ambos, Alertas: p.alertas})),
-    {Pessoa: 'TOTAL', 'Pago pela folha (líquido)': r2x(L.reduce((s, p) => s + p.folhaTot, 0)), 'Pago por fora': r2x(L.reduce((s, p) => s + p.porFora, 0))}]), 'Resumo');
+    'Pago pela folha (líquido)': p.folha ? p.folhaTot : null, 'Pago via contas a pagar': p.porFora, 'Meses com os dois': p.ambos, Alertas: p.alertas})),
+    {Pessoa: 'TOTAL', 'Pago pela folha (líquido)': r2x(L.reduce((s, p) => s + p.folhaTot, 0)), 'Pago via contas a pagar': r2x(L.reduce((s, p) => s + p.porFora, 0))}]), 'Resumo');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(L.flatMap(p => p.linhas.map(l => ({Pessoa: p.nome, Mês: l.m, 'Folha bruto': l.folha ? l.folha.bruto : null, 'Folha descontos': l.folha ? l.folha.desc : null,
-    'Folha líquido': l.folha ? l.folha.liq : null, 'Por fora': l.porFora || null, Pagamentos: l.pags.map(x => `${x.data} ${x.valor} cód ${x.codigo} ${x.conta}`).join(' | '), Leitura: l.sinal})))), 'Mês a mês');
+    'Folha líquido': l.folha ? l.folha.liq : null, 'Contas a pagar': l.porFora || null, Pagamentos: l.pags.map(x => `${x.data} ${x.valor} cód ${x.codigo} ${x.conta}`).join(' | '), Leitura: l.sinal})))), 'Mês a mês');
   XLSX.writeFile(wb, `funcionarios_folha_x_por_fora_${hojeISO()}.xlsx`);
 };
 
